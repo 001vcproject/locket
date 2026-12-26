@@ -7,90 +7,20 @@ import 'package:material_ui/material_ui.dart';
 import '../core/money.dart';
 import '../core/settings.dart';
 import '../core/theme.dart';
+import '../design/tokens.dart';
 import 'motion.dart';
 
 /// Shared UI components (step 3.3, R-050). Content is opaque,
 /// chrome (tab bar, sheets) is glass. Light theme only, fa-IR RTL.
 
-/// Ambient gradient mesh behind every screen (prototype, R-064):
-/// peach glow top-left, periwinkle/indigo top-right, pale lavender
-/// base. Without it the glass surfaces had nothing to refract and
-/// the shell read as flat white cards on grey.
+/// Ambient pearl background (Sadaf tokens, R-092 Stage 1).
+/// Delegates to [SadafAmbient]; old screens keep this name until
+/// their stage migrates them.
 class AmbientBackground extends StatelessWidget {
   const AmbientBackground({super.key, required this.child});
   final Widget child;
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      const RepaintBoundary(child: CustomPaint(painter: _AmbientPainter())),
-      child,
-    ],
-  );
-}
-
-class _AmbientPainter extends CustomPainter {
-  const _AmbientPainter();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            LocketColors.meshBaseTop,
-            LocketColors.meshBaseMid,
-            LocketColors.meshBaseBottom,
-          ],
-        ).createShader(rect),
-    );
-    void glow(Offset center, double radius, Color color, double alpha) {
-      canvas.drawCircle(
-        center,
-        radius,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [
-              color.withValues(alpha: alpha),
-              color.withValues(alpha: 0),
-            ],
-          ).createShader(Rect.fromCircle(center: center, radius: radius)),
-      );
-    }
-
-    // Pearl (R-091): vivid ambient — peach top, periwinkle side,
-    // mint low — so glass surfaces have colour to refract.
-    glow(
-      Offset(size.width * 0.78, -size.height * 0.05),
-      size.width * 1.05,
-      LocketColors.meshPeach,
-      0.48,
-    );
-    glow(
-      Offset(size.width * 0.0, size.height * 0.08),
-      size.width * 1.0,
-      LocketColors.meshPeriwinkle,
-      0.36,
-    );
-    glow(
-      Offset(size.width * 0.9, size.height * 0.55),
-      size.width * 0.85,
-      LocketColors.meshLavender,
-      0.22,
-    );
-    glow(
-      Offset(size.width * 0.95, size.height * 0.92),
-      size.width * 0.9,
-      LocketColors.meshMint,
-      0.34,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_AmbientPainter old) => false;
+  Widget build(BuildContext context) => SadafAmbient(child: child);
 }
 
 /// Tinted squircle icon chip (prototype): soft fill, saturated icon.

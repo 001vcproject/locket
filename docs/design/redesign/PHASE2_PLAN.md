@@ -1,7 +1,7 @@
 # Phase 2 plan — implement the «صدف» (Pearl) redesign in Flutter
 
-Status: PLAN ONLY (2026-12-26). No UI code written yet. Owner approval of this
-plan starts Stage 1. No release without an explicit owner request.
+Status: APPROVED by owner 2026-12-26 with corrections below. Stage 1 in
+progress. No release without an explicit owner request.
 
 Authority, in order: owner's chat instructions, `HANDOFF.md` in this folder,
 `prototype/redesign/index.html`, `SCREENS.md`, `ACCEPTANCE.md`, then the other
@@ -22,6 +22,30 @@ HANDOFF decisions).
   discrepancy open from Accounts banners, card settings and Settings -> accounting.
 - Card numbers: masked tail only.
 - Cash settlement of a debt keeps its typed amount.
+
+## Owner corrections on approval (2026-12-26)
+
+1. Phone testing is NOT deferred to Stage 11. After Stage 3 and after every
+   later stage, the owner gets a test APK (no GitHub Release) for his Xiaomi,
+   with an exact list of what to test. If it feels slow, that is fixed before
+   the next stage starts.
+2. The Jalali calendar must not regress: days stay under their weekday
+   columns (Saturday to Friday) even where the prototype does not show this.
+   The prototype gap "no week-day alignment" is not inherited.
+3. No prototype sample text or data enters the app: name and initial come
+   from the real profile, the version number from the app itself, and
+   one-time codes and all data from the current logic.
+4. The persistent notification (R-079, G05) is wanted, but as a separate
+   task after Stage 3, with a short explanation and a phone test. It is not
+   mixed into the design work.
+5. Checklist count verified 2026-12-26: 93 ticks, not 94. ACCEPTANCE.md has
+   76 per-screen ticks (M09 has no screen tick) + 11 motion + 6 global = 93.
+   The 77 coverage rows are unchanged.
+6. At intermediate stages the app must always stay runnable. An old UI
+   section is removed only when its replacement is ready.
+
+After every stage: a short, simple Persian report and side-by-side
+screenshots (app beside prototype).
 
 ## Untouched logic (hard boundary)
 
@@ -50,8 +74,8 @@ stops the stage and is asked about, not worked around silently.
   in the Kotlin sources (`MainActivity.kt`, `Reminders.kt`, `SmsInbox.kt`
   searched). This is reported to the owner; it is NOT fixed silently.
   G05 stays blocked on the owner's decision.
-- ACCEPTANCE.md has 77 coverage rows (E01-G06), 77 per-screen checks,
-  11 motion checks and 6 global checks = 94 unchecked boxes. None is checked
+- ACCEPTANCE.md has 77 coverage rows (E01-G06), 76 per-screen checks (M09 has no screen tick),
+  11 motion checks and 6 global checks = 93 unchecked boxes. None is checked
   yet; work is not "done" until all are checked.
 
 ## Stages (HANDOFF order: tokens/components, navigation, motion, screens)
@@ -60,7 +84,7 @@ Each stage ends with: `flutter analyze`, full test suite, app screenshots at
 390x844 beside the matching prototype screenshots from
 `docs/design/redesign/screenshots/`, and a short Persian report to the owner
 stating rows done / rows left (of 77) and acceptance boxes checked / left
-(of 94). A stage is not reported done on screenshots alone: layout, copy and
+(of 93). A stage is not reported done on screenshots alone: layout, copy and
 every state in SCREENS.md must match.
 
 1. **Tokens** — `app/lib/design/tokens.dart` generated from `tokens.json`
@@ -223,7 +247,7 @@ screen stage (Stage 3 lens; 4 digit/deck/arrival/row-sheet; 5 card/chip/scan;
 
 - 77 coverage rows -> stages in the table above (E:8, S:9, H:3-4, C:5, N:6,
   V:7, M:10, G:2/11).
-- 77 per-screen boxes check only when that row's stage screenshots + states
+- 76 per-screen boxes (M09 has no screen tick) check only when that row's stage screenshots + states
   match SCREENS.md at 390x844.
 - 11 motion boxes check in their owning stage with frame evidence +
   reduced version.

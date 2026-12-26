@@ -1,23 +1,24 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Design tokens adapted from docs/design/tokens.dart and the approved
-/// prototype palette (indigo accent, light canvas). Light theme only (R-004).
+/// Legacy colour names kept for unmigrated screens (Phase 2 stages
+/// replace them screen by screen); values now come from the Sadaf
+/// tokens in app/lib/design/tokens.dart (R-092 Stage 1). Light only.
 abstract final class LocketColors {
-  static const canvas = Color(0xFFF5F6FA);
+  static const canvas = Color(0xFFEEF1F8);
   static const surface = Color(0xFFFFFFFF);
-  static const sunken = Color(0xFFF0F2F7);
-  static const textPrimary = Color(0xFF111827);
-  static const textSecondary = Color(0xFF4B5565);
+  static const sunken = Color(0xFFFAFBFE);
+  static const textPrimary = Color(0xFF10152A);
+  static const textSecondary = Color(0xFF333A52);
   static const textDisabled = Color(0xFF9CA3AF);
   static const accent = Color(0xFF2148C9);
-  static const accentSoft = Color(0xFFECF2FF);
-  static const positive = Color(0xFF0C754D);
-  static const positiveSoft = Color(0xFFE6F6EF);
-  static const danger = Color(0xFFBE2A20);
-  static const dangerSoft = Color(0xFFFDEEEC);
-  static const warning = Color(0xFFA85E08);
-  static const warningSoft = Color(0xFFFFF5E1);
-  static const separator = Color(0xFFE7EAF0);
+  static const accentSoft = Color(0x1C2148C9);
+  static const positive = Color(0xFF0A6B47);
+  static const positiveSoft = Color(0x1F0A6B47);
+  static const danger = Color(0xFFA8261D);
+  static const dangerSoft = Color(0x1AA8261D);
+  static const warning = Color(0xFF7A4B00);
+  static const warningSoft = Color(0x29BE7D00);
+  static const separator = Color(0x1A3C4664);
   // Design-skills pass (R-065): literal colours that used to sit in
   // feature/component code now live here as tokens (Hallmark floor).
   static const onColor = Color(0xFFFFFFFF);
@@ -26,13 +27,13 @@ abstract final class LocketColors {
   static const switchOffTrack = Color(0xFFB9C0CF);
   static const switchOffOutline = Color(0xFF8A93A5);
   static const sheetHandle = Color(0xFF7A818E);
-  static const meshBaseTop = Color(0xFFF1F4FC);
-  static const meshBaseMid = Color(0xFFF6F7FB);
-  static const meshBaseBottom = Color(0xFFF4F5F9);
-  static const meshPeach = Color(0xFFFFBD98);
-  static const meshPeriwinkle = Color(0xFF5C80FF);
-  static const meshLavender = Color(0xFF9DB4FF);
-  static const meshMint = Color(0xFF6EE0C3);
+  static const meshBaseTop = Color(0xFFEEF1F8);
+  static const meshBaseMid = Color(0xFFEEF1F8);
+  static const meshBaseBottom = Color(0xFFEEF1F8);
+  static const meshPeach = Color(0xFFFFAD84);
+  static const meshPeriwinkle = Color(0xFF7FAEFF);
+  static const meshLavender = Color(0xFFC4ADFF);
+  static const meshMint = Color(0xFF86E0C4);
   // Bank brand colours (step 5.6, R-052): real material on the
   // bank cards, kept as tokens so no feature file invents its own
   // hex. The registry in features/accounting/banks.dart pairs each
@@ -81,7 +82,7 @@ abstract final class LocketSpace {
 }
 
 abstract final class LocketRadius {
-  static const md = 16.0, lg = 22.0, full = 999.0;
+  static const md = 14.0, lg = 22.0, full = 999.0;
 }
 
 /// Shared visible focus/hover/pressed overlay (step 10.2).
