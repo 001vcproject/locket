@@ -9,7 +9,7 @@ abstract final class LocketColors {
   static const textPrimary = Color(0xFF111827);
   static const textSecondary = Color(0xFF4B5565);
   static const textDisabled = Color(0xFF9CA3AF);
-  static const accent = Color(0xFF2251E4);
+  static const accent = Color(0xFF2148C9);
   static const accentSoft = Color(0xFFECF2FF);
   static const positive = Color(0xFF0C754D);
   static const positiveSoft = Color(0xFFE6F6EF);
@@ -41,7 +41,7 @@ abstract final class LocketColors {
   static const tealSoft = Color(0xFFE6F5F8);
   static const plum = Color(0xFF593BCE);
   static const plumSoft = Color(0xFFF1EDFD);
-  static const accentDeep = Color(0xFF173BB0);
+  static const accentDeep = Color(0xFF17337F);
   static const bankBlu = Color(0xFF2456E6);
   static const bankMellat = Color(0xFFC1272D);
   static const bankMelli = Color(0xFF0E7C86);

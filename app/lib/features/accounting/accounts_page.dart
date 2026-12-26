@@ -197,58 +197,7 @@ class _AccountsPageState extends State<AccountsPage> {
               // day groups, detail sheet, categories, suggestions.
               TransactionsView(database: widget.database!)
             else ...[
-              for (final (index, view) in data.visible.indexed)
-                LocketEntrance(
-                  index: index,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: LocketSpace.x3),
-                    child: AnimatedSize(
-                      // Step 10.2b: bank-card accordion opens on the
-                      // iOS spring; content cross-fades with a rise.
-                      duration: motionDuration(
-                        context,
-                        const Duration(milliseconds: 440),
-                      ),
-                      curve: LocketMotion.spring,
-                      alignment: Alignment.topCenter,
-                      child: AnimatedSwitcher(
-                        duration: motionDuration(
-                          context,
-                          const Duration(milliseconds: 300),
-                        ),
-                        switchInCurve: LocketMotion.spring,
-                        switchOutCurve: Curves.easeInCubic,
-                        // R-087 card morph: fade + rise + settle
-                        // from 98% scale, transform/opacity only.
-                        transitionBuilder: (child, animation) => FadeTransition(
-                          opacity: animation,
-                          child: ScaleTransition(
-                            scale: Tween<double>(
-                              begin: 0.98,
-                              end: 1,
-                            ).animate(animation),
-                            child: SlideTransition(
-                              position: Tween<Offset>(
-                                begin: const Offset(0, 0.03),
-                                end: Offset.zero,
-                              ).animate(animation),
-                              child: child,
-                            ),
-                          ),
-                        ),
-                        child: openId == view.account.id
-                            ? KeyedSubtree(
-                                key: const ValueKey('open'),
-                                child: _expandedCard(context, view),
-                              )
-                            : KeyedSubtree(
-                                key: const ValueKey('closed'),
-                                child: _collapsedCard(context, view, largeText),
-                              ),
-                      ),
-                    ),
-                  ),
-                ),
+              _walletStack(context, data, openId, largeText),
               if (data.recent.isNotEmpty) ...[
                 Padding(
                   padding: const EdgeInsets.only(
@@ -321,6 +270,210 @@ class _AccountsPageState extends State<AccountsPage> {
       ),
     );
   }
+
+  double _fan = 0; // Pearl wallet fan 0..1 (pull down to fan).
+
+  Widget _walletStack(
+    BuildContext context,
+    AccountingSnapshot data,
+    String? openId,
+    bool largeText,
+  ) {
+    final views = data.visible;
+    final front = views.firstWhere(
+      (v) => v.account.id == openId,
+      orElse: () => views.first,
+    );
+    final peeks = views.where((v) => v.account.id != front.account.id).toList();
+    final peekH = 80 + _fan * 36;
+    return Column(
+      children: [
+        GestureDetector(
+          onVerticalDragUpdate: (d) =>
+              setState(() => _fan = (_fan + d.delta.dy / 220).clamp(0.0, 1.0)),
+          onVerticalDragEnd: (d) => setState(
+            () => _fan = (d.velocity.pixelsPerSecond.dy > 120 || _fan > 0.5)
+                ? 1
+                : 0,
+          ),
+          child: Stack(
+            children: [
+              Padding(
+                padding: EdgeInsets.only(top: peeks.length * peekH),
+                child: AnimatedSwitcher(
+                  duration: motionDuration(
+                    context,
+                    const Duration(milliseconds: 380),
+                  ),
+                  switchInCurve: LocketMotion.spring,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, a) => FadeTransition(
+                    opacity: a,
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.97, end: 1).animate(a),
+                      child: child,
+                    ),
+                  ),
+                  child: KeyedSubtree(
+                    key: ValueKey(front.account.id),
+                    child: _expandedCard(context, front),
+                  ),
+                ),
+              ),
+              for (var i = 0; i < peeks.length; i++)
+                Positioned(
+                  top: i * peekH,
+                  left: 0,
+                  right: 0,
+                  child: _collapsedCard(context, peeks[i], largeText),
+                ),
+            ],
+          ),
+        ),
+        if (peeks.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 10),
+            child: Text(
+              'برای باز شدن کارت‌ها پایین بکشید · برای جزئیات لمس کنید',
+              style: TextStyle(fontSize: 12, color: LocketColors.textSecondary),
+            ),
+          ),
+        const SizedBox(height: LocketSpace.x3),
+      ],
+    );
+  }
+
+  void _openAccountPage(BuildContext context, AccountView view) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (ctx) => Scaffold(
+          appBar: AppBar(title: Text(view.title)),
+          body: AmbientBackground(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+              children: [
+                _expandedCard(ctx, view),
+                const SizedBox(height: LocketSpace.x4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _actionTile(
+                        Icons.refresh,
+                        'به‌روزرسانی',
+                        _refresh,
+                      ),
+                    ),
+                    const SizedBox(width: LocketSpace.x3),
+                    Expanded(
+                      child: _actionTile(
+                        Icons.settings_outlined,
+                        'تنظیمات کارت',
+                        () => _cardSettings(view),
+                      ),
+                    ),
+                    const SizedBox(width: LocketSpace.x3),
+                    Expanded(
+                      child: _actionTile(
+                        Icons.mark_email_unread_outlined,
+                        'فرستنده',
+                        () => Navigator.of(ctx).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                SmsSendersPage(database: widget.database),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: LocketSpace.x5),
+                const Text(
+                  'تراکنش‌های این حساب',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: LocketSpace.x3),
+                if (view.recent.isEmpty)
+                  const LocketCard(
+                    child: LocketEmptyState(
+                      icon: Icons.receipt_long_outlined,
+                      message: 'هنوز تراکنشی برای این حساب نیست',
+                    ),
+                  )
+                else
+                  LocketCard(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < view.recent.length; i++) ...[
+                          ListTile(
+                            leading: LocketIconChip(
+                              icon: view.recent[i].direction == 'credit'
+                                  ? Icons.arrow_downward
+                                  : Icons.arrow_upward,
+                              color: view.recent[i].direction == 'credit'
+                                  ? LocketColors.positive
+                                  : LocketColors.accent,
+                            ),
+                            title: Text(
+                              transactionTitle(view.recent[i]),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              jalaliDateTimeLabel(view.recent[i].occurredAt),
+                            ),
+                            trailing: TomanText(
+                              view.recent[i].direction == 'credit'
+                                  ? view.recent[i].amountRial
+                                  : -view.recent[i].amountRial,
+                              hidden: _hidden,
+                              showPlus: view.recent[i].direction == 'credit',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (i < view.recent.length - 1)
+                            const Divider(height: 1, indent: 56),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionTile(IconData icon, String label, VoidCallback onTap) =>
+      Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: GlassSurface(
+            radius: 20,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Column(
+                children: [
+                  Icon(icon, color: LocketColors.accent),
+                  const SizedBox(height: 8),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 
   Widget _emptyState(BuildContext context, {int pending = 0}) {
     return Padding(
@@ -489,7 +642,7 @@ class _AccountsPageState extends State<AccountsPage> {
         borderRadius: BorderRadius.circular(LocketRadius.lg),
         child: InkWell(
           borderRadius: BorderRadius.circular(LocketRadius.lg),
-          onTap: () => setState(() => _openId = view.account.id),
+          onTap: () => _openAccountPage(context, view),
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(LocketRadius.lg),

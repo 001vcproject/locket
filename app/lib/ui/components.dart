@@ -61,29 +61,31 @@ class _AmbientPainter extends CustomPainter {
       );
     }
 
+    // Pearl (R-091): vivid ambient — peach top, periwinkle side,
+    // mint low — so glass surfaces have colour to refract.
     glow(
-      Offset(size.width * 0.02, -size.height * 0.04),
-      size.width * 0.95,
-      LocketColors.meshPeach,
-      0.20,
-    );
-    glow(
-      Offset(size.width * 1.02, -size.height * 0.06),
+      Offset(size.width * 0.78, -size.height * 0.05),
       size.width * 1.05,
+      LocketColors.meshPeach,
+      0.48,
+    );
+    glow(
+      Offset(size.width * 0.0, size.height * 0.08),
+      size.width * 1.0,
       LocketColors.meshPeriwinkle,
-      0.17,
+      0.36,
     );
     glow(
-      Offset(size.width * 0.85, size.height * 0.42),
-      size.width * 0.8,
+      Offset(size.width * 0.9, size.height * 0.55),
+      size.width * 0.85,
       LocketColors.meshLavender,
-      0.10,
+      0.22,
     );
     glow(
-      Offset(size.width * 0.05, size.height * 0.78),
-      size.width * 0.75,
+      Offset(size.width * 0.95, size.height * 0.92),
+      size.width * 0.9,
       LocketColors.meshMint,
-      0.10,
+      0.34,
     );
   }
 
@@ -288,7 +290,7 @@ class LocketTabBar extends StatelessWidget {
                           gradient: const LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            colors: [LocketColors.onColor, Color(0xFFEEF3FF)],
+                            colors: [Color(0xFFDCE7FF), Color(0xFFC9D9FF)],
                           ),
                           border: Border.all(
                             color: LocketColors.accent.withValues(alpha: 0.12),

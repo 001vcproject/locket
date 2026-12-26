@@ -17,7 +17,7 @@ Widget _app(Widget child) => MaterialApp(
 );
 
 void main() {
-  testWidgets('R-090 attention deck + balance sparkline on Home', (t) async {
+  testWidgets('R-090 attention deck + Pearl hero on Home', (t) async {
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -41,7 +41,7 @@ void main() {
     await t.tap(find.text('مورد بعدی'));
     await t.pumpAndSettle();
     expect(find.text('مغایرت موجودی'), findsOneWidget);
-    expect(find.bySemanticsLabel('روند موجودی ۳۰ روز گذشته'), findsOneWidget);
+    expect(find.text('واریز این ماه'), findsOneWidget);
   });
 
   testWidgets('R-090 notebook bento tiles + FAB sheet', (t) async {

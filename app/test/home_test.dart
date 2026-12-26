@@ -7,7 +7,7 @@ import 'package:locket/features/home.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('Home shows profile, balance, quick actions, summary', (
+  testWidgets('Home Pearl glass hero with month tiles', (
     tester,
   ) async {
     var tab = -1;
@@ -31,24 +31,10 @@ void main() {
     expect(find.byTooltip('جست‌وجو'), findsOneWidget);
     expect(find.byTooltip('اعلان‌ها، ۰ مورد نیازمند توجه'), findsOneWidget);
     expect(find.textContaining('۵۰٬۱۱۵٬۰۰۰'), findsOneWidget);
-    for (final label in [
-      'یادداشت',
-      'یادآوری',
-      'رمز جدید',
-      'گزارش ماه',
-      'خلاصه این ماه',
-    ]) {
+    for (final label in ['واریز این ماه', 'برداشت این ماه', 'تراکنش‌های اخیر']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
-    // Creation actions open their editor, not just the module
-    // list (audit). The vault editor is real since step 7.1.
-    await tester.tap(find.text('رمز جدید'));
-    await tester.pumpAndSettle();
     expect(tab, -1);
-    expect(find.widgetWithText(TextField, 'نام سرویس'), findsOneWidget);
-    expect(find.textContaining('داده نمونه'), findsNothing);
-    await tester.tap(find.byIcon(Icons.arrow_back));
-    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('واریز حقوق'), 200);
     expect(find.text('واریز حقوق'), findsOneWidget);
   });

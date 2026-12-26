@@ -236,6 +236,13 @@ class MorePage extends StatelessWidget {
         MediaQuery.sizeOf(context).width >= 600 ? 32 : 110,
       ),
       children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 4),
+          child: Text(
+            'بیشتر',
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+          ),
+        ),
         _AccountCard(service: authService, database: database),
         for (final group in groups) ...[
           const SizedBox(height: LocketSpace.x4),
