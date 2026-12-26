@@ -98,7 +98,6 @@ object PersistentNotification {
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setShowBadge(false)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
