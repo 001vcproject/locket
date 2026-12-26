@@ -287,26 +287,34 @@ void main() {
     ) async {
       await tester.pumpWidget(_app(AccountsPage(database: db)));
       await tester.pumpAndSettle();
-      expect(find.textContaining('هنوز حسابی نیست'), findsOneWidget);
+      expect(
+        find.textContaining('پیامک‌های بانکی سه ماه گذشته'),
+        findsOneWidget,
+      );
       expect(find.text('فرستنده‌های پیامک'), findsOneWidget);
       expect(find.textContaining('داده نمونه'), findsNothing);
     });
 
-    testWidgets('accordion keeps exactly one card expanded', (tester) async {
+    testWidgets('wallet stack tap morphs to the account page', (tester) async {
       await seedSyntheticAccounts(db);
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(_app(AccountsPage(database: db)));
       await tester.pumpAndSettle();
-      // Blu (biggest balance) expanded, Mellat collapsed.
-      expect(find.byTooltip('تنظیمات کارت'), findsOneWidget);
-      expect(find.textContaining('0001'), findsWidgets);
+      // Three cards in the wallet stack, masked tails only.
+      expect(
+        find.text('برای باز شدن کارت‌ها، دسته را پایین بکش'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('۰۰۰۱'), findsWidgets);
       await tester.tap(find.text('بانک ملت'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('تنظیمات کارت'), findsOneWidget);
-      expect(find.textContaining('0002'), findsWidgets);
-      expect(find.textContaining('0001'), findsWidgets); // collapsed tail
+      // Account page: gear, hide/refresh, its transactions.
+      expect(find.bySemanticsLabel('تنظیمات کارت'), findsOneWidget);
+      expect(find.text('مشاهده تراکنش‌ها'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('بازگشت'));
+      await tester.pumpAndSettle();
       // Recent transactions from real rows.
       await tester.scrollUntilVisible(find.text('واریز حقوق'), 200);
       expect(find.text('واریز حقوق'), findsWidgets);
@@ -319,10 +327,10 @@ void main() {
       await tester.pumpWidget(_app(AccountsPage(database: db)));
       await tester.pumpAndSettle();
       expect(find.textContaining('۲۸٬۴۵۰٬۰۰۰'), findsWidgets);
-      await tester.tap(find.byTooltip('پنهان کردن مبالغ'));
+      await tester.tap(find.bySemanticsLabel('پنهان کردن مبالغ'));
       await tester.pumpAndSettle();
       expect(find.textContaining('۲۸٬۴۵۰٬۰۰۰'), findsNothing);
-      expect(find.textContaining('0001'), findsNothing);
+      expect(find.textContaining('۰۰۰۱'), findsNothing);
       expect(find.textContaining('••••••'), findsWidgets);
       // Home honors the same eye (global setting).
       await tester.pumpWidget(_app(HomePage(database: db, onGoToTab: (_) {})));
@@ -340,16 +348,21 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(_app(AccountsPage(database: db)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('تنظیمات کارت'));
+      // Front card is Melli (smallest balance); open it, then gear.
+      await tester.tap(find.text('بانک ملی ایران'));
       await tester.pumpAndSettle();
-      expect(find.text('فرستنده: sender-blu'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('تنظیمات کارت'));
+      await tester.pumpAndSettle();
+      expect(find.text('فرستنده: sender-melli'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'حساب اصلی من');
       await tester.tap(find.text('ذخیره نام'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('بازگشت'));
       await tester.pumpAndSettle();
       expect(find.text('حساب اصلی من'), findsOneWidget);
       final row = await (db.select(
         db.bankAccounts,
-      )..where((t) => t.id.equals('account:blu:0001'))).getSingle();
+      )..where((t) => t.id.equals('account:melli:0003'))).getSingle();
       expect(row.displayName, 'حساب اصلی من');
     });
 
@@ -359,7 +372,9 @@ void main() {
       await seedSyntheticAccounts(db);
       await tester.pumpWidget(_app(AccountsPage(database: db)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('به‌روزرسانی'));
+      await tester.tap(find.text('بانک ملی ایران'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('به‌روزرسانی'));
       await tester.pumpAndSettle();
       expect(find.textContaining('تطبیق داده شدند'), findsOneWidget);
     });

@@ -417,7 +417,10 @@ void main() {
     await tester.pumpWidget(_app(NotificationsPage(database: db)));
     await tester.pumpAndSettle();
 
-    expect(find.text('پیشنهاد پیوند'), findsOneWidget);
+    expect(
+      find.text('پیشنهاد پیوند'),
+      findsWidgets,
+    ); // section + card tag (H06)
     expect(find.textContaining('وام خودرو'), findsWidgets);
     // Still unlinked until the tap.
     expect((await obligations.get(entry.obligation.id))!.payments, isEmpty);

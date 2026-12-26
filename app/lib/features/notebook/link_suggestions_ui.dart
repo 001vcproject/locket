@@ -1,10 +1,12 @@
-/// Link-suggestion card and manual pickers (step 6.4, R-035).
+/// Link-suggestion card and manual pickers (step 6.4, R-035),
+/// Sadaf Stage 6 (R-092, N15-N17).
 ///
 /// Shared by the notifications center, Home attention (via the
 /// center), the obligation detail and the transaction detail:
 /// every surface shows the same pair and the same two owner
 /// choices, confirm or reject. Nothing links from here without
-/// the confirm tap.
+/// the confirm tap; pickers and the confirm step are sheets,
+/// never dialogs.
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -12,8 +14,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/db/database.dart';
 import '../../core/money.dart';
 import '../../core/settings.dart';
-import '../../core/theme.dart';
-import '../../ui/components.dart';
+import '../../design/accounting_ui.dart';
+import '../../design/components.dart';
+import '../../design/states.dart';
+import '../../design/surfaces.dart';
+import '../../design/tokens.dart';
 import '../accounting/accounts.dart' show transactionTitle;
 import '../accounting/transactions.dart' show jalaliDayLabel;
 import 'obligations.dart';
@@ -37,8 +42,9 @@ String linkEffectText(LinkSuggestion suggestion) {
       '${toman(rest)} مانده باز می‌ماند.';
 }
 
-/// One suggested pair with confirm/reject. [onConfirm] and
-/// [onReject] do the write and reload their surface.
+/// N15: one suggested pair with confirm/reject. [onConfirm]
+/// and [onReject] do the write and reload their surface;
+/// nothing is linked until تأیید پیوند is tapped.
 class LinkSuggestionCard extends StatelessWidget {
   const LinkSuggestionCard({
     super.key,
@@ -55,45 +61,38 @@ class LinkSuggestionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final hidden = hideAmountsSetting.value;
     final s = suggestion;
-    return LocketCard(
+    return Container(
+      padding: const EdgeInsets.all(SadafSpace.s4),
+      decoration: BoxDecoration(
+        color: SadafColor.surface,
+        borderRadius: BorderRadius.circular(SadafRadius.lg),
+        border: Border.all(color: SadafColor.edge),
+        boxShadow: const [SadafShadow.surface],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const LocketIconChip(
-                icon: Icons.link_outlined,
-                color: LocketColors.warning,
-              ),
-              const SizedBox(width: LocketSpace.x3),
+              const SadafTag(label: 'پیشنهاد پیوند', tone: SadafTone.pos),
+              const SizedBox(width: SadafSpace.s2),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'این تراکنش، ${s.targetKindLabel} «${s.targetTitle}» است؟',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    Text(
-                      '${transactionTitle(s.tx)}، ${s.bankName}، '
-                      '${jalaliDayLabel(s.txAt)}',
-                      style: const TextStyle(
-                        color: LocketColors.textSecondary,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  'این تراکنش، ${s.targetKindLabel} «${s.targetTitle}» است؟',
+                  style: sadafText(SadafType.body, FontWeight.w700),
                 ),
-              ),
-              TomanText(
-                s.isCredit ? s.tx.amountRial : -s.tx.amountRial,
-                hidden: hidden,
-                showPlus: s.isCredit,
-                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ],
           ),
-          const SizedBox(height: LocketSpace.x2),
+          const SizedBox(height: SadafSpace.s2),
+          Text(
+            '${transactionTitle(s.tx)}، ${s.bankName}، '
+            '${jalaliDayLabel(s.txAt)} · '
+            '${hidden ? '•••••• تومان' : '${formatToman(s.tx.amountRial)} تومان'}',
+            style: sadafText(SadafType.sm, FontWeight.w500, SadafColor.ink2),
+          ),
+          const SizedBox(height: SadafSpace.s1),
           Text(
             s.isExact
                 ? 'مبلغ دقیقاً به اندازه ${s.targetKindLabel} است. '
@@ -101,23 +100,20 @@ class LinkSuggestionCard extends StatelessWidget {
                 : 'مبلغ نزدیک است'
                       '${hidden ? '' : ' (اختلاف ${formatToman(s.diffRial)} تومان)'}. '
                       '${linkEffectText(s)}',
-            style: const TextStyle(
-              color: LocketColors.textSecondary,
-              fontSize: 12.5,
-            ),
+            style: sadafText(SadafType.sm, FontWeight.w500, SadafColor.ink2),
           ),
-          const SizedBox(height: LocketSpace.x3),
+          const SizedBox(height: SadafSpace.s3),
           Row(
             children: [
               Expanded(
-                child: LocketButton(label: 'تأیید پیوند', onPressed: onConfirm),
+                child: SadafButton(label: 'تأیید پیوند', onTap: onConfirm),
               ),
-              const SizedBox(width: LocketSpace.x3),
+              const SizedBox(width: SadafSpace.s3),
               Expanded(
-                child: LocketButton(
+                child: SadafButton(
                   label: 'رد کردن',
-                  kind: LocketButtonKind.secondary,
-                  onPressed: onReject,
+                  kind: SadafButtonKind.secondary,
+                  onTap: onReject,
                 ),
               ),
             ],
@@ -128,10 +124,10 @@ class LinkSuggestionCard extends StatelessWidget {
   }
 }
 
-/// Manual picker from an obligation: recent unlinked
-/// transactions in the settling direction. Returns the chosen
-/// transaction id, or null. The caller confirms the effect in a
-/// dialog before linking (different amounts allowed, PRD 5).
+/// N16 (obligation side): recent unlinked transactions in the
+/// settling direction. Returns the chosen transaction id, or
+/// null. The caller confirms the effect before linking
+/// (different amounts allowed, PRD 5).
 Future<String?> showObligationTxPicker(
   BuildContext context, {
   required LocketDatabase database,
@@ -140,8 +136,10 @@ Future<String?> showObligationTxPicker(
   final candidates = await TransactionLinkingService(database)
       .transactionsForObligation(entry);
   if (!context.mounted) return null;
-  return showLocketSheet<String>(
+  final hidden = hideAmountsSetting.value;
+  return showSadafSheet<String>(
     context,
+    semanticLabel: 'پیوند با تراکنش بانکی',
     child: _PickerSheet(
       title: 'پیوند با تراکنش بانکی',
       emptyMessage:
@@ -149,30 +147,22 @@ Future<String?> showObligationTxPicker(
           'تراکنش‌ها از پیامک بانک‌های تأییدشده می‌آیند.',
       children: [
         for (final candidate in candidates)
-          ListTile(
-            leading: LocketIconChip(
-              icon: candidate.isCredit
-                  ? Icons.arrow_downward
-                  : Icons.arrow_upward,
-              color: candidate.isCredit
-                  ? LocketColors.positive
-                  : LocketColors.accent,
-            ),
-            title: Text(
-              transactionTitle(candidate.tx),
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              '${candidate.bankName}، ${jalaliDayLabel(candidate.txAt)}'
-              '${candidate.isExact ? '، مبلغ دقیق' : ''}',
-            ),
-            trailing: TomanText(
-              candidate.isCredit
+          SadafRow(
+            title: transactionTitle(candidate.tx),
+            caption:
+                '${candidate.bankName}، ${jalaliDayLabel(candidate.txAt)}'
+                '${candidate.isExact ? '، مبلغ دقیق' : ''}',
+            icon: candidate.isCredit
+                ? Icons.arrow_downward
+                : Icons.arrow_upward,
+            tone: candidate.isCredit ? SadafTone.pos : SadafTone.normal,
+            trailing: SadafAmount(
+              rial: candidate.isCredit
                   ? candidate.tx.amountRial
                   : -candidate.tx.amountRial,
-              hidden: hideAmountsSetting.value,
+              hidden: hidden,
               showPlus: candidate.isCredit,
-              style: const TextStyle(fontWeight: FontWeight.w700),
+              color: candidate.isCredit ? SadafColor.pos : SadafColor.ink,
             ),
             onTap: () => Navigator.of(context).pop(candidate.tx.id),
           ),
@@ -181,9 +171,9 @@ Future<String?> showObligationTxPicker(
   );
 }
 
-/// Manual picker from a transaction: open obligations in the
-/// settling direction plus amount-bearing reminders. Returns
-/// the chosen target, or null.
+/// N16 (transaction side): open obligations in the settling
+/// direction plus amount-bearing reminders. Returns the
+/// chosen target, or null.
 Future<(LinkTargetKind, String)?> showTxTargetPicker(
   BuildContext context, {
   required LocketDatabase database,
@@ -192,8 +182,10 @@ Future<(LinkTargetKind, String)?> showTxTargetPicker(
   final targets = await TransactionLinkingService(database)
       .targetsForTransaction(tx);
   if (!context.mounted) return null;
-  return showLocketSheet<(LinkTargetKind, String)>(
+  final hidden = hideAmountsSetting.value;
+  return showSadafSheet<(LinkTargetKind, String)>(
     context,
+    semanticLabel: 'پیوند دستی به دفترچه',
     child: _PickerSheet(
       title: 'پیوند دستی به دفترچه',
       emptyMessage:
@@ -201,35 +193,23 @@ Future<(LinkTargetKind, String)?> showTxTargetPicker(
           'اول بدهی، قسط، چک یا یادآوری قبض بسازید.',
       children: [
         for (final entry in targets.obligations)
-          ListTile(
-            leading: const LocketIconChip(icon: Icons.receipt_long_outlined),
-            title: Text(
-              entry.obligation.title,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              hideAmountsSetting.value
-                  ? entry.subtitleWithoutAmount
-                  : entry.subtitle,
-            ),
-            trailing: const Icon(Icons.chevron_right),
+          SadafRow(
+            title: entry.obligation.title,
+            caption: hidden
+                ? entry.subtitleWithoutAmount
+                : 'مانده ${formatToman(entry.remainingRial)} تومان',
+            icon: Icons.receipt_long_outlined,
+            showChevron: true,
             onTap: () =>
                 Navigator.of(context)
                     .pop((LinkTargetKind.obligation, entry.obligation.id)),
           ),
         for (final entry in targets.reminders)
-          ListTile(
-            leading: const LocketIconChip(icon: Icons.alarm_outlined),
-            title: Text(
-              entry.reminder.title,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              hideAmountsSetting.value
-                  ? entry.subtitleWithoutAmount
-                  : entry.subtitle,
-            ),
-            trailing: const Icon(Icons.chevron_right),
+          SadafRow(
+            title: entry.reminder.title,
+            caption: hidden ? entry.subtitleWithoutAmount : entry.subtitle,
+            icon: Icons.alarm_outlined,
+            showChevron: true,
             onTap: () =>
                 Navigator.of(context)
                     .pop((LinkTargetKind.reminder, entry.reminder.id)),
@@ -252,46 +232,34 @@ class _PickerSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        SadafSpace.s5,
+        0,
+        SadafSpace.s5,
+        SadafSpace.s6,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: LocketSpace.x2),
-          const Text(
-            'پیوند فقط با تأیید شما ثبت می‌شود و هر وقت خواستید '
-            'می‌توانید برش دارید.',
-            style: TextStyle(color: LocketColors.textSecondary),
-          ),
-          const SizedBox(height: LocketSpace.x3),
+          Text(title, style: sadafText(SadafType.title, FontWeight.w800)),
+          const SizedBox(height: SadafSpace.s3),
           if (children.isEmpty)
-            LocketEmptyState(
+            SadafEmptyState(
               icon: Icons.link_off_outlined,
               message: emptyMessage,
             )
           else
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                padding: EdgeInsets.zero,
-                children: children,
-              ),
-            ),
+            SadafList(children: children),
         ],
       ),
     );
   }
 }
 
-/// Confirm dialog for a manual link, spelling out the effect on
-/// the remaining amount before anything is written.
+/// N17 confirm sheet for a manual link, spelling out the
+/// effect on the remaining amount before anything is written.
 Future<bool> confirmManualLink(
   BuildContext context, {
   required String targetTitle,
@@ -306,21 +274,45 @@ Future<bool> confirmManualLink(
       ? '«$targetTitle» تسویه می‌شود.'
       : '${toman(paymentRial)} پرداخت ثبت می‌شود و '
             '${toman(rest)} مانده باز می‌ماند.';
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('پیوند این تراکنش؟'),
-      content: Text(effect),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('انصراف'),
+  final ok = await showSadafSheet<bool>(
+    context,
+    semanticLabel: 'پیوند این تراکنش؟',
+    child: Builder(
+      builder: (context) => Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s5,
+          0,
+          SadafSpace.s5,
+          SadafSpace.s6,
         ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('تأیید پیوند'),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'پیوند این تراکنش؟',
+              style: sadafText(SadafType.title, FontWeight.w800),
+            ),
+            const SizedBox(height: SadafSpace.s2),
+            Text(
+              '$effect پیوند فقط با تأیید شما ثبت می‌شود و هر وقت '
+              'خواستید می‌توانید برش دارید.',
+              style: sadafText(SadafType.sm, FontWeight.w500, SadafColor.ink2),
+            ),
+            const SizedBox(height: SadafSpace.s4),
+            SadafButton(
+              label: 'تأیید پیوند',
+              onTap: () => Navigator.of(context).pop(true),
+            ),
+            const SizedBox(height: SadafSpace.s2),
+            SadafButton(
+              label: 'انصراف',
+              kind: SadafButtonKind.text,
+              onTap: () => Navigator.of(context).pop(false),
+            ),
+          ],
         ),
-      ],
+      ),
     ),
   );
   return ok == true;

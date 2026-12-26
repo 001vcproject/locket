@@ -236,12 +236,12 @@ void main() {
     testWidgets('pending preview, approve, then revoke', (tester) async {
       await processor.process([_sms()]);
       await pumpPage(tester);
-      expect(find.text('BankMelli'), findsOneWidget);
+      expect(find.textContaining('BankMelli'), findsOneWidget);
       expect(find.textContaining('بانک ملی'), findsOneWidget);
       // Preview: -200,000 Toman from 2,000,000 Rial, tail only.
       expect(find.textContaining('۲۰۰٬۰۰۰'), findsOneWidget);
       expect(find.textContaining('••••۴۳۲۱'), findsOneWidget);
-      await tester.tap(find.text('تأیید'));
+      await tester.tap(find.text('تأیید').last);
       await tester.pumpAndSettle();
       expect(find.textContaining('۱ تراکنش ثبت شد'), findsOneWidget);
       expect(find.text('لغو تأیید'), findsOneWidget);

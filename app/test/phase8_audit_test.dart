@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:locket/core/db/database.dart';
+import 'package:locket/design/components.dart' show SadafButton;
 import 'package:locket/core/app_lock.dart';
 import 'package:locket/core/theme.dart';
 import 'package:locket/features/account/auth_page.dart';
@@ -14,7 +15,7 @@ import 'package:locket/features/account/devices_page.dart';
 import 'package:locket/features/account/sync_crypto.dart';
 import 'package:locket/features/account/sync_engine.dart';
 import 'package:locket/features/account/sync_key_service.dart';
-import 'package:locket/features/sample_pages.dart';
+import 'package:locket/features/more.dart';
 import 'package:material_ui/material_ui.dart';
 
 const _session = AuthSession(
@@ -155,7 +156,7 @@ void main() {
     syncStatus.value = const SyncStatus(phase: SyncPhase.revoked);
     await tester.pumpAndSettle();
     expect(find.text('وارد حساب هستید'), findsNothing);
-    expect(find.widgetWithText(FilledButton, 'ورود'), findsOneWidget);
+    expect(find.widgetWithText(SadafButton, 'ورود'), findsOneWidget);
     expect(find.textContaining('از حساب حذف شده'), findsWidgets);
   });
 
@@ -164,8 +165,8 @@ void main() {
   ) async {
     await tester.pumpWidget(_app(_page(SyncKeyStatus.unknownOffline)));
     await tester.pumpAndSettle();
-    // One in the encryption section, one in the devices section.
-    expect(find.text('تلاش دوباره'), findsWidgets);
+    // Encryption section retry; devices open from their row.
+    expect(find.text('تلاش دوباره'), findsOneWidget);
   });
 
   testWidgets('devices load failure is not empty and blocks sign-out-all', (
@@ -177,13 +178,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('فهرست دستگاه‌ها خوانده نشد.'), findsOneWidget);
+    expect(find.textContaining('فهرست دستگاه‌ها خوانده نشد'), findsOneWidget);
     expect(find.text('هنوز دستگاهی ثبت نشده است.'), findsNothing);
     expect(find.text('تلاش دوباره'), findsOneWidget);
-    final button = tester.widget<OutlinedButton>(
-      find.widgetWithText(OutlinedButton, 'خروج از همه دستگاه‌ها'),
+    final button = tester.widget<SadafButton>(
+      find.widgetWithText(SadafButton, 'خروج از همه دستگاه‌ها'),
     );
-    expect(button.onPressed, isNull);
+    expect(button.onTap, isNull);
   });
 
   testWidgets('password visibility resets when switching mode', (tester) async {
@@ -206,7 +207,9 @@ void main() {
   testWidgets('recovery explainer never promises viewing the key', (
     tester,
   ) async {
-    await tester.pumpWidget(_app(samplePageFor('کلید بازیابی')));
+    await tester.pumpWidget(_app(const SettingsGroupPage(groupId: 'security')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('کلید بازیابی'));
     await tester.pumpAndSettle();
     expect(find.textContaining('فقط یک بار نشان داده می‌شود'), findsWidgets);
     expect(find.textContaining('مشاهده کلید'), findsNothing);

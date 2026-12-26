@@ -1,12 +1,13 @@
-/// Real notifications center (phase-5 audit, R-028/R-054).
+/// Notifications centre (H06), Sadaf Phase 2 Stage 4 (R-092).
 ///
-/// Replaces the sample notifications: everything here comes from
-/// the encrypted database -- SMS senders waiting for approval,
-/// open balance discrepancies, and the newest recorded
-/// transactions (tapping one opens its detail sheet, where the
-/// owner records the reason, R-028). The badge count is pending
-/// senders + open discrepancies, kept honest by the services that
-/// refresh those counters.
+/// Everything here is real: SMS senders waiting for approval,
+/// open balance discrepancies, due reminders, link suggestions,
+/// due debts/checks and the newest recorded transactions.
+/// Attention rows are aggregated by kind as in the prototype;
+/// tapping one opens the page that holds the per-item detail
+/// (senders, discrepancy review, reminders, obligations).
+/// Link-suggestion cards keep their confirm/reject choices;
+/// nothing links without the owner's tap.
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -14,19 +15,22 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/db/database.dart';
 import '../../core/money.dart';
 import '../../core/settings.dart';
-import '../../core/theme.dart';
-import '../../ui/components.dart';
+import '../../design/components.dart';
+import '../../design/motion.dart';
+import '../../design/states.dart';
+import '../../design/toast.dart';
+import '../../design/tokens.dart';
+import '../notebook/link_suggestions_ui.dart';
+import '../notebook/obligations.dart';
+import '../notebook/obligations_page.dart';
+import '../notebook/reminders.dart';
+import '../notebook/reminders_page.dart';
+import '../notebook/transaction_linking.dart';
 import 'discrepancy_page.dart';
 import 'reconciliation.dart';
 import 'sender_approval.dart';
 import 'senders_page.dart';
 import 'transactions.dart';
-import '../notebook/obligations.dart';
-import '../notebook/obligations_page.dart';
-import '../notebook/link_suggestions_ui.dart';
-import '../notebook/reminders.dart';
-import '../notebook/reminders_page.dart';
-import '../notebook/transaction_linking.dart';
 import 'transactions_page.dart';
 
 class NotificationsPage extends StatefulWidget {
@@ -47,6 +51,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   List<TxRow> _recent = const [];
   List<LinkSuggestion> _linkSuggestions = const [];
   bool _loaded = false;
+  final _linkKey = GlobalKey();
 
   @override
   void initState() {
@@ -98,9 +103,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   Future<void> _open(Widget page) async {
     await Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => page));
+        .push(SadafPageRoute<void>(builder: (_) => page));
     await _load();
   }
+
+  String _count(int n) => toPersianDigits('$n');
 
   @override
   Widget build(BuildContext context) {
@@ -122,169 +129,154 @@ class _NotificationsPageState extends State<NotificationsPage> {
         _dueReminders.length +
         _dueObligations.length +
         extraSuggestions;
-    return LocketWideCap(
-      child: Scaffold(
-        appBar: AppBar(
-          toolbarHeight: (56 * MediaQuery.textScalerOf(context).scale(1)).clamp(
-            56,
-            112,
-          ),
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('اعلان‌ها'),
-              Text(
-                alerts == 0
-                    ? 'موردی نیازمند توجه نیست'
-                    : '${toPersianDigits('$alerts')} مورد نیازمند توجه',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: LocketColors.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-        body: !_loaded
-            ? Center(
-                child: Semantics(
-                  label: 'در حال بارگذاری',
-                  child: const CircularProgressIndicator(),
-                ),
-              )
-            : ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                children: [
-                  if (_pending.isEmpty &&
-                      _openDiscrepancies.isEmpty &&
-                      _dueReminders.isEmpty &&
-                      _dueObligations.isEmpty &&
-                      _linkSuggestions.isEmpty &&
-                      _recent.isEmpty)
-                    const LocketEmptyState(
-                      icon: Icons.notifications_none_outlined,
-                      message:
-                          'اعلانی نیست؛ فرستنده تازه، مغایرت موجودی، '
-                          'یادآوری سررسیدشده و تراکنش‌های ثبت‌شده '
-                          'اینجا دیده می‌شوند.',
+    final empty =
+        _pending.isEmpty &&
+        _openDiscrepancies.isEmpty &&
+        _dueReminders.isEmpty &&
+        _dueObligations.isEmpty &&
+        _linkSuggestions.isEmpty &&
+        _recent.isEmpty;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+              children: [
+                Row(
+                  children: [
+                    SadafIconButton(
+                      icon: Icons.chevron_left,
+                      label: 'بازگشت',
+                      glass: true,
+                      onTap: () => Navigator.of(context).maybePop(),
                     ),
-                  if (_pending.isNotEmpty ||
-                      _openDiscrepancies.isNotEmpty ||
-                      _dueReminders.isNotEmpty ||
-                      _dueObligations.isNotEmpty) ...[
-                    _sectionTitle('نیازمند توجه'),
-                    LocketCard(
-                      padding: EdgeInsets.zero,
+                    const SizedBox(width: SadafSpace.s3),
+                    Expanded(
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          for (final item in _pending)
-                            ListTile(
-                              leading: const LocketIconChip(
-                                icon: Icons.sms_outlined,
-                                color: LocketColors.warning,
-                              ),
-                              title: Text(
-                                'فرستنده ناشناخته ${item.sender.senderId}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '${bankDisplayName(item.sender.bank)}، '
-                                'برای ثبت تراکنش‌ها تأیید شما لازم است',
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => _open(
-                                SmsSendersPage(database: widget.database),
-                              ),
+                          Text(
+                            alerts == 0
+                                ? 'موردی نیازمند توجه نیست'
+                                : '${_count(alerts)} مورد نیازمند توجه',
+                            style: SadafType.style(
+                              SadafType.cap,
+                              FontWeight.w500,
+                              color: SadafColor.ink2,
                             ),
-                          for (final item in _openDiscrepancies)
-                            ListTile(
-                              leading: const LocketIconChip(
-                                icon: Icons.info_outline,
-                                color: LocketColors.warning,
-                              ),
-                              title: Text(
-                                'مغایرت موجودی '
-                                '${bankDisplayName(item.account.bank)}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                hideAmountsSetting.value
-                                    ? 'اختلاف موجودی، نیازمند تأیید شما'
-                                    : 'اختلاف '
-                                          '${formatToman(item.discrepancy.diffRial)} '
-                                          'تومان، نیازمند تأیید شما',
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => _open(
-                                DiscrepancyPage(database: widget.database),
-                              ),
+                          ),
+                          Text(
+                            'اعلان‌ها',
+                            style: SadafType.style(
+                              SadafType.h,
+                              FontWeight.w800,
+                              color: SadafColor.ink,
+                              height: SadafType.lhTight,
                             ),
-                          for (final item in _dueReminders)
-                            ListTile(
-                              leading: LocketIconChip(
-                                icon: reminderKindIcon(item.kind),
-                                color: LocketColors.warning,
-                              ),
-                              title: Text(
-                                item.reminder.title,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                hideAmountsSetting.value
-                                    ? item.subtitleWithoutAmount
-                                    : item.subtitle,
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => _open(
-                                RemindersPage(database: widget.database),
-                              ),
-                            ),
-                          for (final item in _dueObligations)
-                            ListTile(
-                              leading: LocketIconChip(
-                                icon: obligationKindIcon(item.kind),
-                                color: LocketColors.warning,
-                              ),
-                              title: Text(
-                                item.obligation.title,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                hideAmountsSetting.value
-                                    ? item.subtitleWithoutAmount
-                                    : item.subtitle,
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => _open(
-                                ObligationsPage(database: widget.database),
-                              ),
-                            ),
+                          ),
                         ],
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: SadafSpace.s4),
+                if (!_loaded)
+                  const SadafSkeleton(bars: 5, barHeight: 72)
+                else if (empty)
+                  const SadafEmptyState(
+                    icon: Icons.notifications_none_outlined,
+                    message:
+                        'اعلانی نیست؛ فرستنده تازه، مغایرت موجودی، '
+                        'یادآوری سررسیدشده و تراکنش‌های ثبت‌شده '
+                        'اینجا دیده می‌شوند.',
+                  )
+                else ...[
+                  if (alerts > 0) ...[
+                    _sectionTitle('نیازمند توجه'),
+                    SadafList(
+                      children: [
+                        if (_pending.isNotEmpty)
+                          SadafRow(
+                            title: 'فرستنده پیامک جدید',
+                            caption: 'برای شروع ردیابی، تأیید شما لازم است',
+                            icon: Icons.mark_email_unread_outlined,
+                            showChevron: true,
+                            onTap: () => _open(
+                              SmsSendersPage(database: widget.database),
+                            ),
+                          ),
+                        if (_openDiscrepancies.isNotEmpty)
+                          SadafRow(
+                            title: 'مغایرت موجودی',
+                            caption:
+                                '${_count(_openDiscrepancies.length)} مورد نیازمند بررسی شماست',
+                            icon: Icons.warning_amber_outlined,
+                            tone: SadafTone.warn,
+                            showChevron: true,
+                            onTap: () => _open(
+                              DiscrepancyPage(database: widget.database),
+                            ),
+                          ),
+                        if (_dueReminders.isNotEmpty)
+                          SadafRow(
+                            title: 'یادآوری سررسیدشده',
+                            caption:
+                                '${_count(_dueReminders.length)} یادآوری امروز یا عقب‌افتاده داری',
+                            icon: Icons.schedule_outlined,
+                            tone: SadafTone.warn,
+                            showChevron: true,
+                            onTap: () =>
+                                _open(RemindersPage(database: widget.database)),
+                          ),
+                        if (_linkSuggestions.isNotEmpty)
+                          SadafRow(
+                            title: 'پیشنهاد پیوند تراکنش',
+                            caption:
+                                '${_count(_linkSuggestions.length)} تراکنش شبیه قسط یا بدهی است؛ تأیید شما لازم است',
+                            icon: Icons.link_outlined,
+                            tone: SadafTone.pos,
+                            showChevron: true,
+                            onTap: () {
+                              final target = _linkKey.currentContext;
+                              if (target != null) {
+                                Scrollable.ensureVisible(
+                                  target,
+                                  duration: const Duration(milliseconds: 380),
+                                  curve: Curves.easeOutCubic,
+                                );
+                              }
+                            },
+                          ),
+                        if (_dueObligations.isNotEmpty)
+                          SadafRow(
+                            title: 'سررسید بدهی و چک',
+                            caption:
+                                '${_count(_dueObligations.length)} مورد عقب‌افتاده یا نزدیک سررسید داری',
+                            icon: Icons.receipt_long_outlined,
+                            tone: SadafTone.neg,
+                            showChevron: true,
+                            onTap: () => _open(
+                              ObligationsPage(database: widget.database),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                   if (_linkSuggestions.isNotEmpty) ...[
-                    _sectionTitle('پیشنهاد پیوند'),
+                    _sectionTitle('پیشنهاد پیوند', key: _linkKey),
                     for (final suggestion in _linkSuggestions.take(20)) ...[
                       LinkSuggestionCard(
                         suggestion: suggestion,
                         onConfirm: () async {
                           final db = widget.database;
                           if (db == null) return;
-                          final messenger = ScaffoldMessenger.of(context);
                           await TransactionLinkingService(db)
                               .confirm(suggestion);
-                          messenger.showSnackBar(
-                            const SnackBar(content: Text('پیوند ثبت شد')),
-                          );
+                          if (context.mounted) {
+                            showSadafToast(context, message: 'پیوند ثبت شد');
+                          }
                           await _load();
                         },
                         onReject: () async {
@@ -295,73 +287,74 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           await _load();
                         },
                       ),
-                      const SizedBox(height: LocketSpace.x3),
+                      const SizedBox(height: SadafSpace.s3),
                     ],
                   ],
                   if (_recent.isNotEmpty) ...[
                     _sectionTitle('تراکنش‌های اخیر'),
-                    LocketCard(
-                      padding: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < _recent.length; i++) ...[
-                            ListTile(
-                              leading: LocketIconChip(
-                                icon: _recent[i].isCredit
-                                    ? Icons.arrow_downward
-                                    : Icons.arrow_upward,
-                                color: _recent[i].isCredit
-                                    ? LocketColors.positive
-                                    : LocketColors.accent,
+                    SadafList(
+                      children: [
+                        for (final row in _recent)
+                          SadafRow(
+                            title: row.title,
+                            caption:
+                                '${row.bank.name} · '
+                                '${jalaliDayLabel(row.effectiveAt)}'
+                                '${row.tx.reason == null ? '، دلیل ثبت نشده' : ''}',
+                            icon: row.isCredit
+                                ? Icons.arrow_downward
+                                : Icons.arrow_upward,
+                            tone: row.isCredit
+                                ? SadafTone.pos
+                                : SadafTone.normal,
+                            trailing: Text(
+                              hideAmountsSetting.value
+                                  ? '••••••'
+                                  : formatToman(
+                                      row.signedRial,
+                                      showPlus: row.isCredit,
+                                    ),
+                              style: SadafType.style(
+                                SadafType.body,
+                                FontWeight.w700,
+                                color: row.isCredit
+                                    ? SadafColor.pos
+                                    : SadafColor.ink,
                               ),
-                              title: Text(
-                                _recent[i].title,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '${_recent[i].bank.name}، '
-                                '${jalaliDayLabel(_recent[i].effectiveAt)}'
-                                '${_recent[i].tx.reason == null ? '، دلیل ثبت نشده' : ''}',
-                              ),
-                              trailing: TomanText(
-                                _recent[i].signedRial,
-                                hidden: hideAmountsSetting.value,
-                                showPlus: _recent[i].isCredit,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              onTap: () async {
-                                final db = widget.database;
-                                if (db == null) return;
-                                await showTransactionDetail(
-                                  context,
-                                  database: db,
-                                  row: _recent[i],
-                                );
-                                await _load();
-                              },
                             ),
-                            if (i < _recent.length - 1)
-                              const Divider(height: 1, indent: 56),
-                          ],
-                        ],
-                      ),
+                            onTap: () async {
+                              final db = widget.database;
+                              if (db == null) return;
+                              await showTransactionDetail(
+                                context,
+                                database: db,
+                                row: row,
+                              );
+                              await _load();
+                            },
+                          ),
+                      ],
                     ),
                   ],
                 ],
-              ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  Widget _sectionTitle(String text) => Padding(
-    padding: const EdgeInsets.only(top: LocketSpace.x5, bottom: LocketSpace.x3),
+  Widget _sectionTitle(String text, {Key? key}) => Padding(
+    key: key,
+    padding: const EdgeInsets.only(top: SadafSpace.s5, bottom: SadafSpace.s3),
     child: Text(
       text,
-      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      style: SadafType.style(
+        SadafType.title,
+        FontWeight.w800,
+        color: SadafColor.ink,
+      ),
     ),
   );
 }

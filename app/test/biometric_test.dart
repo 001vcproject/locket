@@ -3,6 +3,7 @@ import 'package:locket/core/app_lock.dart';
 import 'package:locket/core/biometric.dart';
 import 'package:locket/core/db/database.dart';
 import 'package:locket/features/lock.dart';
+import 'package:locket/design/components.dart';
 import 'package:locket/features/more.dart';
 import 'package:locket/features/shell.dart';
 import 'package:material_ui/material_ui.dart';
@@ -222,11 +223,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           locale: const Locale('fa', 'IR'),
-          home: SettingsPage(lockService: service),
+          home: SettingsGroupPage(groupId: 'security', lockService: service),
         ),
       );
       await tester.pumpAndSettle();
-      final toggle = find.byType(SwitchListTile).first;
+      final toggle = find.byType(SadafSwitch).first;
       await tester.ensureVisible(toggle);
       await tester.tap(toggle);
       await tester.pumpAndSettle();

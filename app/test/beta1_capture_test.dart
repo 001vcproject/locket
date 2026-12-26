@@ -30,7 +30,7 @@ import 'package:locket/features/notebook/reminders_page.dart';
 import 'package:locket/features/onboarding/onboarding_page.dart';
 import 'package:locket/features/onboarding/permissions.dart';
 import 'package:locket/features/vault/vault_page.dart';
-import 'package:locket/ui/components.dart' show AmbientBackground;
+import 'package:locket/design/tokens.dart' show SadafAmbient;
 import 'package:material_ui/material_ui.dart';
 
 import 'lock_test_support.dart';
@@ -86,7 +86,8 @@ void main() {
         'assets/fonts/Vazirmatn-SemiBold.ttf',
         'assets/fonts/Vazirmatn-Bold.ttf',
       ]);
-      final flutterRoot = Platform.environment['FLUTTER_ROOT'] ??
+      final flutterRoot =
+          Platform.environment['FLUTTER_ROOT'] ??
           File(Platform.resolvedExecutable).parent.parent.parent.path;
       await load('MaterialIcons', [
         '$flutterRoot/bin/cache/artifacts/material_fonts/'
@@ -110,7 +111,7 @@ void main() {
           locale: const Locale('fa', 'IR'),
           home: RepaintBoundary(
             key: boundaryKey,
-            child: AmbientBackground(
+            child: SadafAmbient(
               child: Directionality(
                 textDirection: TextDirection.rtl,
                 child: Scaffold(
@@ -139,14 +140,36 @@ void main() {
     await seedSyntheticAccounts(seeded);
     // R-090: seed bento/spotlight/deck surfaces for capture.
     final notes = NotesService(seeded);
-    final pinned = await notes.create(title: 'ایده‌های سفر', body: 'رزرو هتل و بلیت');
+    final pinned = await notes.create(
+      title: 'ایده‌های سفر',
+      body: 'رزرو هتل و بلیت',
+    );
     await notes.setPinned(pinned.note.id, true);
-    await notes.create(kind: NoteKind.checklist, title: 'خرید هفتگی', checklistItems: ['شیر', 'نان', 'میوه']);
+    await notes.create(
+      kind: NoteKind.checklist,
+      title: 'خرید هفتگی',
+      checklistItems: ['شیر', 'نان', 'میوه'],
+    );
     await notes.create(title: 'یادداشت جلسه', body: 'پیگیری قرارداد');
     final vault = VaultService(seeded);
-    await vault.create(kind: VaultKind.password, title: 'ایمیل کاری', username: 'me@example.com', secret: 'synthetic-fake-123', favorite: true);
-    await vault.create(kind: VaultKind.totp, title: 'GitHub', secret: 'JBSWY3DPEHPK3PXP', favorite: true);
-    await vault.create(kind: VaultKind.token, title: 'توکن سرور', secret: 'synthetic-token-123');
+    await vault.create(
+      kind: VaultKind.password,
+      title: 'ایمیل کاری',
+      username: 'me@example.com',
+      secret: 'synthetic-fake-123',
+      favorite: true,
+    );
+    await vault.create(
+      kind: VaultKind.totp,
+      title: 'GitHub',
+      secret: 'JBSWY3DPEHPK3PXP',
+      favorite: true,
+    );
+    await vault.create(
+      kind: VaultKind.token,
+      title: 'توکن سرور',
+      secret: 'synthetic-token-123',
+    );
     pendingSmsSenders.value = 2;
     openDiscrepancies.value = 1;
 

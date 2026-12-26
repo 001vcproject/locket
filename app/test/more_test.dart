@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:locket/core/app_version.dart';
 import 'package:locket/core/sample_state.dart';
 import 'package:locket/core/settings.dart';
+import 'package:locket/design/components.dart';
 import 'package:locket/features/lock.dart';
-import 'package:locket/core/theme.dart';
 import 'package:locket/core/app_lock.dart';
 import 'package:locket/core/db/database.dart';
 import 'package:locket/features/more.dart';
@@ -16,94 +19,61 @@ Widget wrap(Widget child) => MaterialApp(
 );
 
 void main() {
-  testWidgets('more tab rows open their screens', (tester) async {
-    await tester.pumpWidget(wrap(const MorePage()));
-    expect(find.text('میلاد'), findsOneWidget);
-    expect(find.text('تنظیمات'), findsOneWidget);
-    await tester.tap(find.text('تنظیمات'));
+  testWidgets('more is a launcher: account, modules, groups (M01)', (
+    tester,
+  ) async {
+    int? tab;
+    await tester.pumpWidget(wrap(MorePage(onGoToTab: (i) => tab = i)));
     await tester.pumpAndSettle();
-    expect(find.text('امنیت و قفل'), findsOneWidget);
+    // No sample name: signed-out card invites sign-in.
+    expect(find.text('میلاد'), findsNothing);
+    expect(find.text('حساب لاکت'), findsOneWidget);
+    expect(find.text('همه‌ی بخش‌ها'), findsOneWidget);
+    await tester.tap(find.text('دفترچه'));
+    expect(tab, 2);
+    await tester.scrollUntilVisible(find.text('امنیت و قفل'), 300);
+    await tester.tap(find.text('امنیت و قفل'));
+    await tester.pumpAndSettle();
     expect(find.text('ورود با اثر انگشت'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('حسابداری'), 300);
-    expect(find.text('حسابداری'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('درباره'), 300);
-    expect(find.text('نسخه'), findsOneWidget);
+    expect(find.text('قفل خودکار'), findsOneWidget);
   });
 
-  testWidgets('settings toggles hold sample values', (tester) async {
-    await tester.pumpWidget(wrap(const SettingsPage()));
-    final before = tester
-        .widgetList<Switch>(find.byType(Switch))
-        .map((s) => s.value)
-        .toList();
-    await tester.tap(find.byType(Switch).first);
-    await tester.pumpAndSettle();
-    final after = tester
-        .widgetList<Switch>(find.byType(Switch))
-        .map((s) => s.value)
-        .toList();
-    expect(after.first, isNot(before.first));
-    // Restore the shared sample value for other tests (audit).
-    fingerprintFallbackSetting.value = before.first;
-  });
-
-  testWidgets('more placeholder rows navigate', (tester) async {
-    await tester.pumpWidget(wrap(const MorePage()));
-    await tester.tap(find.text('اعلان‌ها'));
-    await tester.pumpAndSettle();
-    // Real notifications center (phase-5 audit): honest empty
-    // state, no sample notifications.
-    expect(find.textContaining('اعلانی نیست'), findsOneWidget);
-    expect(find.textContaining('داده نمونه'), findsNothing);
-  });
-
-  testWidgets('row dividers indent from the leading (right) edge in RTL', (
+  testWidgets('settings group list opens each group page (M02)', (
     tester,
   ) async {
-    await tester.pumpWidget(wrap(const MorePage()));
-    final dividers = tester.widgetList<Divider>(find.byType(Divider));
-    expect(dividers, isNotEmpty);
-    for (final d in dividers) {
-      // Divider.indent is the start edge, which is the icon (right)
-      // side in RTL; endIndent put the gap on the chevron side and
-      // ran the line under the icon to the card edge (audit,
-      // prototype grouped lists inset from the leading edge).
-      expect(d.indent, 56);
-      expect(d.endIndent ?? 0, 0);
-    }
+    await tester.pumpWidget(wrap(const SettingsPage()));
+    expect(find.text('همه تنظیمات برنامه'), findsOneWidget);
+    await tester.tap(find.text('حسابداری'));
+    await tester.pumpAndSettle();
+    // HANDOFF entry points live in Settings -> accounting.
+    expect(find.text('فرستنده‌های پیامک'), findsOneWidget);
+    expect(find.text('وارد کردن سه ماه اخیر'), findsOneWidget);
+    expect(find.text('بازبینی مغایرت‌ها'), findsOneWidget);
   });
 
-  testWidgets('large text: badge and PIN segmented stack below the title', (
-    tester,
-  ) async {
-    // Real pending-sender badge (step 5.3); set it for layout.
-    pendingSmsSenders.value = 2;
-    addTearDown(() => pendingSmsSenders.value = 0);
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpWidget(wrap(const MorePage()));
-    await tester.scrollUntilVisible(find.text('فرستنده‌های پیامک'), 300);
+  testWidgets('choice sheet sets auto-lock (M03)', (tester) async {
+    addTearDown(() => autoLockSetting.value = '۵ دقیقه');
+    await tester.pumpWidget(wrap(const SettingsGroupPage(groupId: 'security')));
+    await tester.tap(find.text('قفل خودکار'));
     await tester.pumpAndSettle();
-    // Badge chip sits under the row title, not squeezing it sideways.
-    expect(
-      tester.getCenter(find.text('۲ در انتظار')).dy,
-      greaterThan(tester.getCenter(find.text('فرستنده‌های پیامک')).dy),
-    );
+    await tester.tap(find.text('۱۵ دقیقه'));
+    await tester.pumpAndSettle();
+    expect(autoLockSetting.value, '۱۵ دقیقه');
+  });
 
-    await tester.pumpWidget(wrap(const SettingsPage()));
-    await tester.scrollUntilVisible(find.text('طول رمز قفل'), 300);
+  testWidgets('settings toggles hold shared values', (tester) async {
+    fingerprintFallbackSetting.value = true;
+    addTearDown(() => fingerprintFallbackSetting.value = true);
+    await tester.pumpWidget(wrap(const SettingsGroupPage(groupId: 'security')));
+    final before = tester.widget<SadafSwitch>(find.byType(SadafSwitch).first);
+    await tester.tap(find.byType(SadafSwitch).first);
     await tester.pumpAndSettle();
-    expect(
-      tester.getTopLeft(find.byType(SegmentedButton<int>).first).dy,
-      greaterThan(tester.getBottomLeft(find.text('طول رمز قفل')).dy - 1),
-    );
+    expect(fingerprintFallbackSetting.value, isNot(before.value));
   });
 
   testWidgets('text-size choice applies in settings (audit)', (tester) async {
     addTearDown(() => textScalePercentSetting.value = null);
-    await tester.pumpWidget(wrap(const SettingsPage()));
-    await tester.scrollUntilVisible(find.text('اندازه متن'), 300);
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(wrap(const SettingsGroupPage(groupId: 'look')));
     await tester.tap(find.text('۲۰۰٪'));
     await tester.pumpAndSettle();
     final scaler = MediaQuery.of(tester.element(find.text('اندازه متن')))
@@ -141,38 +111,31 @@ void main() {
     expect(find.text('رمز ورود را وارد کنید'), findsNothing);
   });
 
-  testWidgets('settings app bar fits title and subtitle at 200% (audit)', (
+  testWidgets('about shows the real version; seven taps open gallery (M08)', (
     tester,
   ) async {
-    // Real pending-sender badge (step 5.3); set it for layout.
-    pendingSmsSenders.value = 2;
-    addTearDown(() => pendingSmsSenders.value = 0);
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpWidget(wrap(const SettingsPage()));
+    textScalePercentSetting.value = null;
+    await tester.pumpWidget(wrap(const SettingsGroupPage(groupId: 'about')));
     await tester.pumpAndSettle();
-    final bar = tester.widget<AppBar>(find.byType(AppBar));
-    expect(bar.toolbarHeight, greaterThan(56));
-    expect(
-      tester.getBottomLeft(find.text('همه تنظیمات برنامه')).dy,
-      lessThanOrEqualTo(tester.getBottomLeft(find.byType(AppBar)).dy),
-    );
+    await tester.ensureVisible(find.text('نسخه'));
+    expect(find.textContaining('۱٫۲٫۰'), findsOneWidget);
+    for (var i = 0; i < 7; i++) {
+      await tester.tap(find.text('نسخه'));
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    // Gallery shows a loading spinner state; fixed pumps.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('گالری کامپوننت‌ها'), findsOneWidget);
   });
 
-  testWidgets('badges are soft pills, not grey chips (audit)', (tester) async {
-    pendingSmsSenders.value = 2;
-    addTearDown(() => pendingSmsSenders.value = 0);
-    await tester.pumpWidget(wrap(const MorePage()));
-    expect(find.byType(Chip), findsNothing);
-    final badge = tester.widget<Text>(find.text('۲ مورد'));
-    expect(badge.style?.color, LocketColors.danger);
-    await tester.scrollUntilVisible(find.text('۲ در انتظار'), 300);
-    final attention = tester.widget<Text>(find.text('۲ در انتظار'));
-    expect(attention.style?.color, LocketColors.warning);
-  });
-
-  test('card theme has no default margin (audit)', () {
-    expect(locketTheme().cardTheme.margin, EdgeInsets.zero);
+  test('shown version matches pubspec (no stale hardcoded version)', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final match = RegExp(
+      r'^version:\s*([0-9.]+)\+',
+      multiLine: true,
+    ).firstMatch(pubspec);
+    expect(match?.group(1), locketVersion);
   });
 
   testWidgets('audit: reduce transparency/motion toggles take effect', (
@@ -184,15 +147,10 @@ void main() {
       reduceTransparencySetting.value = false;
       reduceMotionSetting.value = false;
     });
-    await tester.pumpWidget(wrap(const SettingsPage()));
-    await tester.scrollUntilVisible(find.text('کاهش شفافیت'), 300);
-    await tester.ensureVisible(find.text('کاهش شفافیت'));
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(wrap(const SettingsGroupPage(groupId: 'look')));
     await tester.tap(find.text('کاهش شفافیت'));
     await tester.pumpAndSettle();
     expect(reduceTransparencySetting.value, isTrue);
-    await tester.ensureVisible(find.text('کاهش حرکت'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('کاهش حرکت'));
     await tester.pumpAndSettle();
     expect(reduceMotionSetting.value, isTrue);
@@ -201,32 +159,39 @@ void main() {
   testWidgets('audit: settings choices survive leaving Settings', (
     tester,
   ) async {
+    fingerprintFallbackSetting.value = true;
     addTearDown(() {
       fingerprintFallbackSetting.value = true;
       textScalePercentSetting.value = null;
     });
     await tester.pumpWidget(wrap(const MorePage()));
-    await tester.tap(find.text('تنظیمات'));
     await tester.pumpAndSettle();
-    // Fingerprint off, text size 160%.
-    await tester.tap(find.byType(Switch).first);
+    await tester.scrollUntilVisible(find.text('امنیت و قفل'), 300);
+    await tester.tap(find.text('امنیت و قفل'));
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
-    await tester.scrollUntilVisible(find.text('اندازه متن'), 300);
-    await tester.ensureVisible(find.text('۱۶۰٪'));
+    await tester.tap(find.byType(SadafSwitch).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('۱۶۰٪'));
+    expect(fingerprintFallbackSetting.value, isFalse);
+    await tester.tap(find.byIcon(Icons.chevron_left).first);
     await tester.pumpAndSettle();
-    // Leave and re-enter: neither choice may reset (audit).
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.scrollUntilVisible(find.text('امنیت و قفل'), 300);
+    await tester.tap(find.text('امنیت و قفل'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('تنظیمات'));
+    expect(
+      tester.widget<SadafSwitch>(find.byType(SadafSwitch).first).value,
+      isFalse,
+    );
+  });
+
+  testWidgets('pending senders badge shows in accounting settings', (
+    tester,
+  ) async {
+    pendingSmsSenders.value = 2;
+    addTearDown(() => pendingSmsSenders.value = 0);
+    await tester.pumpWidget(
+      wrap(const SettingsGroupPage(groupId: 'accounting')),
+    );
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
-    await tester.scrollUntilVisible(find.text('اندازه متن'), 300);
-    await tester.pumpAndSettle();
-    final scaler = MediaQuery.of(tester.element(find.text('اندازه متن')))
-        .textScaler;
-    expect(scaler.scale(10), 16);
+    expect(find.text('۲ تازه'), findsOneWidget);
   });
 }

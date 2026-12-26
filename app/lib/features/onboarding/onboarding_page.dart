@@ -5,9 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/db/database.dart';
 import '../../core/money.dart' show toPersianDigits;
 import '../../core/settings.dart';
-import '../../core/theme.dart';
-import '../../ui/components.dart';
-import '../../ui/motion.dart';
+import '../../design/components.dart';
+import '../../design/motion.dart';
+import '../../design/entry.dart';
+import '../../design/tokens.dart';
 import '../account/auth_page.dart';
 import '../account/auth_service.dart';
 import '../accounting/sender_approval.dart';
@@ -17,13 +18,12 @@ import '../accounting/sms_import.dart';
 import '../accounting/sms_inbox.dart';
 import 'permissions.dart';
 
-/// Mandatory onboarding gate (R-072): permissions, then account
-/// creation/sign-in + encryption, then bank-SMS discovery. The
-/// owner installed v1.1.0 and landed in an empty app with no
-/// account and no SMS permission ever requested, so bank SMS
-/// were never identified; this gate runs before the tabs for
-/// fresh installs and for existing PIN installs with no account,
-/// without wiping local data.
+/// Mandatory onboarding gate (R-072), Sadaf entry UI (Stage 8,
+/// E03-E06): welcome, permissions, account creation/sign-in +
+/// encryption, then bank-SMS discovery. The gate runs before the
+/// tabs for fresh installs and for existing PIN installs with no
+/// account, without wiping local data. Logic unchanged from the
+/// pre-Sadaf gate; only the UI layer is rebuilt.
 class OnboardingPage extends StatefulWidget {
   const OnboardingPage({
     super.key,
@@ -58,6 +58,10 @@ class _OnboardingPageState extends State<OnboardingPage>
   late final PermissionsPlatform _permissions =
       widget.permissions ?? MethodChannelPermissions();
   late int _step = widget.startStep;
+
+  /// E03 welcome shows only when the gate starts at permissions;
+  /// resumed gates go straight to their step.
+  late bool _welcome = widget.startStep == 0;
   PermissionStatus? _status;
   bool _autostartConfirmed = false;
   bool _busy = false;
@@ -68,11 +72,18 @@ class _OnboardingPageState extends State<OnboardingPage>
   SmsImportResult? _importResult;
   List<SenderReview> _pendingSenders = const [];
 
+  /// Banks found so far during the scan (tags pop in, MOTION #11).
+  final _foundBanks = <String>{};
+  int _lastTagScan = -1;
+
   static const _stepTitles = [
     'دسترسی‌های لازم',
     'ساختن حساب',
     'شناسایی پیامک‌های بانکی',
   ];
+
+  /// Display step of 4 (welcome is step 1).
+  int get _displayStep => _welcome ? 1 : _step + 2;
 
   @override
   void initState() {
@@ -168,110 +179,200 @@ class _OnboardingPageState extends State<OnboardingPage>
 
   @override
   Widget build(BuildContext context) {
-    return LocketWideCap(
-      child: Scaffold(
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'به لاکت خوش آمدید',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                      ),
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: SadafAmbient(
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      SadafSpace.s5,
+                      SadafSpace.s5,
+                      SadafSpace.s5,
+                      SadafSpace.s2,
                     ),
-                    const SizedBox(height: LocketSpace.x1),
-                    Text(
-                      'گام ${toPersianDigits('${_step + 1}')} از '
-                      '${toPersianDigits('3')}: ${_stepTitles[_step]}',
-                      style: const TextStyle(color: LocketColors.textSecondary),
-                    ),
-                    const SizedBox(height: LocketSpace.x3),
-                    Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        for (var i = 0; i < 3; i++) ...[
-                          Expanded(
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 350),
-                              height: 5,
-                              decoration: BoxDecoration(
-                                color: i <= _step
-                                    ? LocketColors.accent
-                                    : LocketColors.accentSoft,
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                            ),
+                        Text(
+                          'گام ${toPersianDigits('$_displayStep')} از '
+                          '${toPersianDigits('4')}',
+                          style: SadafType.style(
+                            SadafType.sm,
+                            FontWeight.w600,
+                            color: SadafColor.ink2,
                           ),
-                          if (i < 2) const SizedBox(width: LocketSpace.x2),
-                        ],
+                        ),
+                        const SizedBox(height: SadafSpace.s2),
+                        // Progress segments (E03-E06 header).
+                        Row(
+                          children: [
+                            for (var i = 0; i < 4; i++) ...[
+                              Expanded(
+                                child: AnimatedContainer(
+                                  duration:
+                                      MediaQuery.disableAnimationsOf(context)
+                                      ? Duration.zero
+                                      : SadafMotionToken.slow,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: i < _displayStep
+                                        ? SadafColor.accent
+                                        : SadafColor.track,
+                                    borderRadius: BorderRadius.circular(
+                                      SadafRadius.pill,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (i < 3) const SizedBox(width: SadafSpace.s2),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: SadafSpace.s5),
+                        Text(
+                          _welcome ? 'به لاکت خوش آمدید' : _stepTitles[_step],
+                          style: SadafType.style(
+                            SadafType.h,
+                            FontWeight.w800,
+                            color: SadafColor.ink,
+                          ),
+                        ),
                       ],
                     ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: switch (_step) {
-                  0 => _permissionsStep(),
-                  1 => AuthPage(
-                    database: widget.database,
-                    service: widget.authService,
-                    gateMode: true,
-                    onReady: () {
-                      if (!mounted) return;
-                      setState(() => _step = 2);
-                      _runImport();
-                    },
                   ),
-                  _ => _smsStep(),
-                },
+                  Expanded(
+                    child: _welcome
+                        ? _welcomeStep()
+                        : switch (_step) {
+                            0 => _permissionsStep(),
+                            1 => AuthPage(
+                              database: widget.database,
+                              service: widget.authService,
+                              gateMode: true,
+                              onReady: () {
+                                if (!mounted) return;
+                                setState(() => _step = 2);
+                                _runImport();
+                              },
+                            ),
+                            _ => _smsStep(),
+                          },
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 
+  /// E03 welcome: emblem, step list (Android) or notice (Windows).
+  Widget _welcomeStep() {
+    final status = _status;
+    final windows = status != null && !status.supported;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        SadafSpace.s5,
+        SadafSpace.s4,
+        SadafSpace.s5,
+        SadafSpace.s8,
+      ),
+      children: [
+        const Center(child: SadafEmblem()),
+        const SizedBox(height: SadafSpace.s6),
+        if (windows) ...[
+          SadafBanner(
+            text:
+                'دسترسی پیامک و اعلان فقط روی گوشی اندروید است؛ '
+                'تراکنش‌ها از گوشی شما همگام می‌شوند و اینجا دیده '
+                'می‌شوند. برای ادامه حساب بسازید.',
+            icon: Icons.info_outline,
+          ),
+          const SizedBox(height: SadafSpace.s5),
+          SadafButton(
+            label: 'ادامه: ساختن حساب',
+            onTap: () => setState(() {
+              _welcome = false;
+              _step = 1;
+            }),
+          ),
+        ] else ...[
+          SadafList(
+            children: const [
+              SadafRow(title: 'دسترسی‌های لازم', icon: Icons.shield_outlined),
+              SadafRow(title: 'ساختن حساب', icon: Icons.person_outline),
+              SadafRow(
+                title: 'شناسایی پیامک‌های بانکی',
+                icon: Icons.sms_outlined,
+              ),
+            ],
+          ),
+          const SizedBox(height: SadafSpace.s5),
+          SadafButton(
+            label: 'ادامه',
+            onTap: () => setState(() => _welcome = false),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _permissionsStep() {
     final status = _status;
     if (status == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: CircularProgressIndicator(color: SadafColor.accent),
+      );
     }
     if (!status.supported) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s5,
+          SadafSpace.s2,
+          SadafSpace.s5,
+          SadafSpace.s8,
+        ),
         children: [
-          const LocketCard(
-            child: Text(
-              'دسترسی پیامک و اعلان فقط روی گوشی اندروید است؛ '
-              'تراکنش‌ها از گوشی شما همگام می‌شوند و اینجا دیده '
-              'می‌شوند. برای ادامه حساب بسازید.',
-              style: TextStyle(color: LocketColors.textSecondary),
-            ),
+          const SadafBanner(
+            text:
+                'دسترسی پیامک و اعلان فقط روی گوشی اندروید است؛ '
+                'تراکنش‌ها از گوشی شما همگام می‌شوند و اینجا دیده '
+                'می‌شوند. برای ادامه حساب بسازید.',
+            icon: Icons.info_outline,
           ),
-          const SizedBox(height: LocketSpace.x4),
-          FilledButton(
-            onPressed: () => setState(() => _step = 1),
-            child: const Text('ادامه: ساختن حساب'),
+          const SizedBox(height: SadafSpace.s5),
+          SadafButton(
+            label: 'ادامه: ساختن حساب',
+            onTap: () => setState(() => _step = 1),
           ),
         ],
       );
     }
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: const EdgeInsets.fromLTRB(
+        SadafSpace.s5,
+        SadafSpace.s2,
+        SadafSpace.s5,
+        SadafSpace.s8,
+      ),
       children: [
-        const Text(
+        Text(
           'برای اینکه لاکت درست کار کند، این دسترسی‌ها لازم‌اند. '
           'بدون دسترسی پیامک، تراکنش‌های بانکی شناسایی نمی‌شوند.',
-          style: TextStyle(color: LocketColors.textSecondary),
+          style: SadafType.style(
+            SadafType.body,
+            FontWeight.w500,
+            color: SadafColor.ink2,
+          ),
         ),
-        const SizedBox(height: LocketSpace.x4),
+        const SizedBox(height: SadafSpace.s5),
         _permissionRow(
           icon: Icons.sms_outlined,
           title: 'پیامک‌های بانکی',
@@ -358,33 +459,39 @@ class _OnboardingPageState extends State<OnboardingPage>
             onSkip: () => setState(() => _autostartSkipped = true),
           ),
         if (_message != null) ...[
-          const SizedBox(height: LocketSpace.x3),
+          const SizedBox(height: SadafSpace.s3),
           Semantics(
             liveRegion: true,
-            child: Text(
-              _message!,
-              style: const TextStyle(color: LocketColors.danger),
+            child: SadafBanner(
+              text: _message!,
+              icon: Icons.error_outline,
+              tone: SadafTone.neg,
             ),
           ),
-          TextButton(
-            onPressed: () => _permissions.openAppSettings(),
-            child: const Text('باز کردن تنظیمات برنامه'),
+          SadafButton(
+            label: 'باز کردن تنظیمات برنامه',
+            kind: SadafButtonKind.text,
+            onTap: () => _permissions.openAppSettings(),
           ),
         ],
-        const SizedBox(height: LocketSpace.x4),
-        FilledButton(
-          onPressed: _permissionsDone && !_busy
+        const SizedBox(height: SadafSpace.s4),
+        SadafButton(
+          label: 'ادامه: ساختن حساب',
+          onTap: _permissionsDone && !_busy
               ? () => setState(() => _step = 1)
               : null,
-          child: const Text('ادامه: ساختن حساب'),
         ),
         if (!_permissionsDone)
-          const Padding(
-            padding: EdgeInsets.only(top: LocketSpace.x2),
+          Padding(
+            padding: const EdgeInsets.only(top: SadafSpace.s2),
             child: Text(
               'اول دسترسی‌های لازم را بدهید؛ دکمه ادامه بعد از آن روشن می‌شود.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: LocketColors.textSecondary),
+              style: SadafType.style(
+                SadafType.sm,
+                FontWeight.w500,
+                color: SadafColor.ink2,
+              ),
             ),
           ),
       ],
@@ -405,70 +512,82 @@ class _OnboardingPageState extends State<OnboardingPage>
     VoidCallback? onSkip,
   }) {
     final done = granted || skipped;
+    final (tagLabel, tagTone) = granted
+        ? ('داده شده', SadafTone.pos)
+        : skipped
+        ? ('بعداً', SadafTone.warn)
+        : required
+        ? ('لازم است', SadafTone.warn)
+        : ('پیشنهادی', SadafTone.normal);
     return Padding(
-      padding: const EdgeInsets.only(bottom: LocketSpace.x3),
-      child: LocketCard(
+      padding: const EdgeInsets.only(bottom: SadafSpace.s3),
+      child: Container(
+        padding: const EdgeInsets.all(SadafSpace.s4),
+        decoration: BoxDecoration(
+          color: SadafColor.surface,
+          borderRadius: BorderRadius.circular(SadafRadius.lg),
+          border: Border.all(color: SadafColor.edge),
+          boxShadow: const [SadafShadow.surface],
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                LocketIconChip(icon: icon),
-                const SizedBox(width: LocketSpace.x3),
+                Container(
+                  width: SadafSize.icoBox,
+                  height: SadafSize.icoBox,
+                  decoration: BoxDecoration(
+                    color: SadafColor.accentSoft,
+                    borderRadius: BorderRadius.circular(SadafRadius.md),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: SadafSize.icon,
+                    color: SadafColor.accentText,
+                  ),
+                ),
+                const SizedBox(width: SadafSpace.s3),
                 Expanded(
                   child: Text(
                     title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                    style: SadafType.style(
+                      SadafType.title,
+                      FontWeight.w700,
+                      color: SadafColor.ink,
                     ),
                   ),
                 ),
-                Icon(
-                  granted
-                      ? Icons.check_circle
-                      : skipped
-                      ? Icons.schedule_outlined
-                      : Icons.error_outline,
-                  color: granted
-                      ? LocketColors.positive
-                      : LocketColors.textSecondary,
-                ),
-                const SizedBox(width: LocketSpace.x1),
-                Text(
-                  granted
-                      ? 'داده شده'
-                      : skipped
-                      ? 'بعداً'
-                      : required
-                      ? 'لازم است'
-                      : 'پیشنهادی',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: granted
-                        ? LocketColors.positive
-                        : LocketColors.textSecondary,
-                  ),
-                ),
+                SadafTag(label: tagLabel, tone: tagTone),
               ],
             ),
-            const SizedBox(height: LocketSpace.x2),
+            const SizedBox(height: SadafSpace.s2),
             Text(
               why,
-              style: const TextStyle(color: LocketColors.textSecondary),
+              style: SadafType.style(
+                SadafType.body,
+                FontWeight.w500,
+                color: SadafColor.ink2,
+              ),
             ),
             if (!done) ...[
-              const SizedBox(height: LocketSpace.x3),
-              FilledButton(
-                onPressed: _busy ? null : onTap,
-                child: Text(actionLabel),
+              const SizedBox(height: SadafSpace.s3),
+              SadafButton(
+                label: actionLabel,
+                kind: SadafButtonKind.secondary,
+                onTap: _busy ? null : onTap,
               ),
               if (confirmLabel != null && onConfirm != null)
-                TextButton(onPressed: onConfirm, child: Text(confirmLabel)),
+                SadafButton(
+                  label: confirmLabel,
+                  kind: SadafButtonKind.text,
+                  onTap: onConfirm,
+                ),
               if (onSkip != null)
-                TextButton(
-                  onPressed: onSkip,
-                  child: const Text('بعداً انجام می‌دهم'),
+                SadafButton(
+                  label: 'بعداً انجام می‌دهم',
+                  kind: SadafButtonKind.text,
+                  onTap: onSkip,
                 ),
             ],
           ],
@@ -477,11 +596,27 @@ class _OnboardingPageState extends State<OnboardingPage>
     );
   }
 
+  Future<void> _refreshFoundBanks(int scanned) async {
+    if (scanned == _lastTagScan) return;
+    _lastTagScan = scanned;
+    final rows = await widget.database.select(widget.database.smsSenders).get();
+    if (!mounted) return;
+    final banks = {
+      for (final r in rows)
+        if (r.bank.isNotEmpty && r.bank != 'unknown') bankDisplayName(r.bank),
+    };
+    if (banks.length != _foundBanks.length) {
+      setState(() => _foundBanks.addAll(banks));
+    }
+  }
+
   Future<void> _runImport() async {
     if (_importing) return;
     setState(() {
       _importing = true;
       _message = null;
+      _foundBanks.clear();
+      _lastTagScan = -1;
     });
     final status = _status ?? await _permissions.status();
     if (!status.supported) {
@@ -497,7 +632,10 @@ class _OnboardingPageState extends State<OnboardingPage>
       final result = await SmsImportService(widget.database, provider)
           .run(
             onProgress: (progress) {
-              if (mounted) setState(() => _importResult = progress);
+              if (mounted) {
+                setState(() => _importResult = progress);
+                _refreshFoundBanks(progress.scanned);
+              }
             },
           )
           .timeout(const Duration(minutes: 3));
@@ -520,183 +658,294 @@ class _OnboardingPageState extends State<OnboardingPage>
     }
   }
 
+  Widget _bankTags() => Wrap(
+    alignment: WrapAlignment.center,
+    spacing: SadafSpace.s2,
+    runSpacing: SadafSpace.s2,
+    children: [
+      for (final bank in _foundBanks)
+        TweenAnimationBuilder<double>(
+          key: ValueKey('found-$bank'),
+          tween: Tween(begin: 0.6, end: 1),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : SadafMotionToken.slow,
+          curve: SadafMotionToken.easePop,
+          builder: (_, scale, child) =>
+              Transform.scale(scale: scale, child: child),
+          child: SadafTag(label: bank),
+        ),
+    ],
+  );
+
   Widget _smsStep() {
     final result = _importResult;
+    final fraction = result?.fraction;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: const EdgeInsets.fromLTRB(
+        SadafSpace.s5,
+        SadafSpace.s2,
+        SadafSpace.s5,
+        SadafSpace.s8,
+      ),
       children: [
-        const Text(
-          'پیامک‌های بانکی سه ماه اخیر خوانده می‌شوند تا حساب‌ها '
-          'و تراکنش‌ها ساخته شوند. متن پیامک از گوشی بیرون نمی‌رود.',
-          style: TextStyle(color: LocketColors.textSecondary),
-        ),
-        const SizedBox(height: LocketSpace.x4),
         if (_importing) ...[
-          const Center(child: CircularProgressIndicator()),
-          const SizedBox(height: LocketSpace.x3),
+          const Center(child: SadafEmblem()),
+          const SizedBox(height: SadafSpace.s5),
+          Text(
+            'در حال خواندن پیامک‌ها…',
+            textAlign: TextAlign.center,
+            style: SadafType.style(
+              SadafType.title,
+              FontWeight.w700,
+              color: SadafColor.ink,
+            ),
+          ),
+          if (fraction != null) ...[
+            const SizedBox(height: SadafSpace.s3),
+            Text(
+              '${toPersianDigits('${(fraction * 100).round()}')}٪',
+              textAlign: TextAlign.center,
+              style: SadafType.style(
+                SadafType.hero,
+                FontWeight.w800,
+                color: SadafColor.ink,
+              ),
+            ),
+          ],
+          const SizedBox(height: SadafSpace.s4),
+          // SMS scan motion (MOTION #11): bar glides 380 ms to
+          // each real fraction; instant under reduce motion.
+          ClipRRect(
+            borderRadius: BorderRadius.circular(SadafRadius.pill),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: fraction ?? 0),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : SadafMotionToken.slow,
+              builder: (context, value, _) => LinearProgressIndicator(
+                value: fraction == null ? null : value,
+                minHeight: 6,
+                color: SadafColor.accent,
+                backgroundColor: SadafColor.track,
+              ),
+            ),
+          ),
+          const SizedBox(height: SadafSpace.s3),
           Text(
             result == null
-                ? 'در حال خواندن پیامک‌ها…'
+                ? 'پیامک‌های بانکی سه ماه اخیر خوانده می‌شوند تا '
+                      'حساب‌ها و تراکنش‌ها ساخته شوند. متن پیامک از '
+                      'گوشی بیرون نمی‌رود.'
                 : result.total == null
                 ? 'تا اینجا ${toPersianDigits('${result.scanned}')} '
-                      'پیامک بررسی شد…'
-                : '${toPersianDigits('${result.scanned}')} از '
-                      '${toPersianDigits('${result.total}')} پیامک '
-                      'بررسی شد'
-                      '${result.fraction == null ? '…' : ' '
-                                '(${toPersianDigits('${(result.fraction! * 100).round()}')}٪)…'}',
+                      'پیامک بررسی شد'
+                : 'تا اینجا ${toPersianDigits('${result.scanned}')} از '
+                      '${toPersianDigits('${result.total}')} پیامک بررسی شد',
             textAlign: TextAlign.center,
-            style: const TextStyle(color: LocketColors.textSecondary),
-          ),
-          const SizedBox(height: LocketSpace.x3),
-          // R-087 Finma-style import progress: bar glides to each
-          // new fraction instead of jumping (instant if reduced).
-          if (result?.fraction == null)
-            const LinearProgressIndicator()
-          else
-            TweenAnimationBuilder<double>(
-              tween: Tween(end: result!.fraction),
-              duration: motionDuration(
-                context,
-                const Duration(milliseconds: 420),
-              ),
-              curve: LocketMotion.spring,
-              builder: (context, value, _) =>
-                  LinearProgressIndicator(value: value),
+            style: SadafType.style(
+              SadafType.body,
+              FontWeight.w500,
+              color: SadafColor.ink2,
             ),
-          TextButton(
-            onPressed: _finish,
-            child: const Text('فعلاً رد کردن و ورود به لاکت'),
+          ),
+          if (_foundBanks.isNotEmpty) ...[
+            const SizedBox(height: SadafSpace.s4),
+            _bankTags(),
+          ],
+          const SizedBox(height: SadafSpace.s5),
+          SadafButton(
+            label: 'فعلاً رد کردن و ورود به لاکت',
+            kind: SadafButtonKind.text,
+            onTap: _finish,
           ),
         ] else if (result != null) ...[
-          LocketCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${toPersianDigits('${result.scanned}')} پیامک بررسی شد؛ '
-                  '${toPersianDigits('${result.imported}')} تراکنش ثبت شد.',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                if (_pendingSenders.isNotEmpty) ...[
-                  const SizedBox(height: LocketSpace.x2),
-                  Text(
-                    '${toPersianDigits('${_pendingSenders.length}')} '
-                    'فرستنده بانکی پیدا شد. برای اینکه تراکنش‌هایشان '
-                    'ثبت شود، هر کدام را که می‌شناسید تأیید کنید:',
-                    style: const TextStyle(color: LocketColors.textSecondary),
-                  ),
-                ] else if (result.scanned == 0) ...[
-                  const SizedBox(height: LocketSpace.x2),
-                  const Text(
-                    'پیامک بانکی در سه ماه اخیر پیدا نشد. وقتی پیامک '
-                    'بانک برسد، فرستنده‌اش برای تأیید اینجا و در '
-                    'بخش حساب‌ها نشان داده می‌شود.',
-                    style: TextStyle(color: LocketColors.textSecondary),
-                  ),
-                ],
-              ],
+          Text(
+            '${toPersianDigits('${result.scanned}')} پیامک بررسی شد؛ '
+            '${toPersianDigits('${result.imported}')} تراکنش ثبت شد.',
+            style: SadafType.style(
+              SadafType.title,
+              FontWeight.w700,
+              color: SadafColor.ink,
             ),
           ),
+          if (_pendingSenders.isNotEmpty) ...[
+            const SizedBox(height: SadafSpace.s2),
+            Text(
+              '${toPersianDigits('${_pendingSenders.length}')} '
+              'فرستنده بانکی پیدا شد. برای اینکه تراکنش‌هایشان '
+              'ثبت شود، هر کدام را که می‌شناسید تأیید کنید:',
+              style: SadafType.style(
+                SadafType.body,
+                FontWeight.w500,
+                color: SadafColor.ink2,
+              ),
+            ),
+          ] else if (result.scanned == 0) ...[
+            const SizedBox(height: SadafSpace.s2),
+            Text(
+              'پیامک بانکی در سه ماه اخیر پیدا نشد. وقتی پیامک '
+              'بانک برسد، فرستنده‌اش برای تأیید اینجا و در '
+              'بخش حساب‌ها نشان داده می‌شود.',
+              style: SadafType.style(
+                SadafType.body,
+                FontWeight.w500,
+                color: SadafColor.ink2,
+              ),
+            ),
+          ],
+          if (_foundBanks.isNotEmpty) ...[
+            const SizedBox(height: SadafSpace.s4),
+            _bankTags(),
+          ],
           for (final sender in _pendingSenders) ...[
-            const SizedBox(height: LocketSpace.x3),
-            LocketCard(
+            const SizedBox(height: SadafSpace.s3),
+            Container(
+              padding: const EdgeInsets.all(SadafSpace.s4),
+              decoration: BoxDecoration(
+                color: SadafColor.surface,
+                borderRadius: BorderRadius.circular(SadafRadius.lg),
+                border: Border.all(color: SadafColor.edge),
+                boxShadow: const [SadafShadow.surface],
+              ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const LocketIconChip(icon: Icons.sms_outlined),
-                  const SizedBox(width: LocketSpace.x3),
+                  Container(
+                    width: SadafSize.icoBox,
+                    height: SadafSize.icoBox,
+                    decoration: BoxDecoration(
+                      color: SadafColor.accentSoft,
+                      borderRadius: BorderRadius.circular(SadafRadius.md),
+                    ),
+                    child: const Icon(
+                      Icons.sms_outlined,
+                      size: SadafSize.icon,
+                      color: SadafColor.accentText,
+                    ),
+                  ),
+                  const SizedBox(width: SadafSpace.s3),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           bankDisplayName(sender.sender.bank),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
+                          style: SadafType.style(
+                            SadafType.title,
+                            FontWeight.w700,
+                            color: SadafColor.ink,
+                          ),
                         ),
                         Directionality(
                           textDirection: TextDirection.ltr,
                           child: Text(
                             sender.sender.senderId,
-                            style: const TextStyle(
-                              color: LocketColors.textSecondary,
+                            style: SadafType.style(
+                              SadafType.sm,
+                              FontWeight.w500,
+                              color: SadafColor.ink2,
                             ),
                           ),
                         ),
                         Text(
                           senderReviewDetails(sender),
-                          style: const TextStyle(
-                            color: LocketColors.textSecondary,
-                            height: 1.7,
+                          style: SadafType.style(
+                            SadafType.sm,
+                            FontWeight.w500,
+                            color: SadafColor.ink2,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  FilledButton(
-                    onPressed: () async {
-                      await SenderApprovalService(widget.database)
-                          .approve(sender.sender.senderId);
-                      if (!mounted) return;
-                      setState(
-                        () => _pendingSenders = [
-                          for (final s in _pendingSenders)
-                            if (s.sender.senderId != sender.sender.senderId) s,
-                        ],
-                      );
-                    },
-                    child: const Text('تأیید'),
+                  const SizedBox(width: SadafSpace.s2),
+                  SizedBox(
+                    width: 96,
+                    child: SadafButton(
+                      label: 'تأیید',
+                      onTap: () async {
+                        await SenderApprovalService(widget.database)
+                            .approve(sender.sender.senderId);
+                        if (!mounted) return;
+                        setState(
+                          () => _pendingSenders = [
+                            for (final s in _pendingSenders)
+                              if (s.sender.senderId != sender.sender.senderId)
+                                s,
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 ],
               ),
             ),
           ],
-          const SizedBox(height: LocketSpace.x4),
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
+          const SizedBox(height: SadafSpace.s5),
+          SadafButton(label: 'ورود به لاکت', onTap: _finish),
+          SadafButton(
+            label: 'دیدن همه فرستنده‌های پیامک',
+            kind: SadafButtonKind.text,
+            onTap: () => Navigator.of(context).push(
+              SadafPageRoute<void>(
                 builder: (_) => SmsSendersPage(database: widget.database),
               ),
             ),
-            child: const Text('دیدن همه فرستنده‌های پیامک'),
           ),
-          const SizedBox(height: LocketSpace.x3),
-          FilledButton(onPressed: _finish, child: const Text('ورود به لاکت')),
         ],
         if (!_importing && result == null && _message == null) ...[
-          const LocketCard(
-            child: Text(
-              'برای شناسایی حساب‌ها، پیامک‌های بانکی سه ماه اخیر '
-              'خوانده می‌شوند.',
-              style: TextStyle(color: LocketColors.textSecondary),
+          const Center(child: SadafEmblem()),
+          const SizedBox(height: SadafSpace.s5),
+          Text(
+            'برای شناسایی حساب‌ها، پیامک‌های بانکی سه ماه اخیر '
+            'خوانده می‌شوند.',
+            textAlign: TextAlign.center,
+            style: SadafType.style(
+              SadafType.body,
+              FontWeight.w500,
+              color: SadafColor.ink2,
             ),
           ),
-          const SizedBox(height: LocketSpace.x4),
-          FilledButton(
-            onPressed: _runImport,
-            child: const Text('شروع شناسایی پیامک‌ها'),
+          const SizedBox(height: SadafSpace.s2),
+          Text(
+            'پیامک‌های بانکی سه ماه اخیر خوانده می‌شوند تا حساب‌ها '
+            'و تراکنش‌ها ساخته شوند. متن پیامک از گوشی بیرون نمی‌رود.',
+            textAlign: TextAlign.center,
+            style: SadafType.style(
+              SadafType.body,
+              FontWeight.w500,
+              color: SadafColor.ink2,
+            ),
           ),
-          TextButton(
-            onPressed: _finish,
-            child: const Text('فعلاً رد کردن و ورود به لاکت'),
+          const SizedBox(height: SadafSpace.s5),
+          SadafButton(label: 'شروع شناسایی پیامک‌ها', onTap: _runImport),
+          SadafButton(
+            label: 'فعلاً رد کردن و ورود به لاکت',
+            kind: SadafButtonKind.text,
+            onTap: _finish,
           ),
         ],
-        if (_message != null) ...[
-          const SizedBox(height: LocketSpace.x3),
+        if (_message != null && !_importing) ...[
+          const SizedBox(height: SadafSpace.s3),
           Semantics(
             liveRegion: true,
-            child: Text(
-              _message!,
-              style: const TextStyle(color: LocketColors.danger),
+            child: SadafBanner(
+              text: _message!,
+              icon: Icons.error_outline,
+              tone: SadafTone.neg,
             ),
           ),
-          const SizedBox(height: LocketSpace.x3),
-          OutlinedButton(
-            onPressed: _runImport,
-            child: const Text('تلاش دوباره'),
+          const SizedBox(height: SadafSpace.s4),
+          SadafButton(
+            label: 'تلاش دوباره',
+            kind: SadafButtonKind.secondary,
+            onTap: _runImport,
           ),
-          TextButton(
-            onPressed: _finish,
-            child: const Text('فعلاً رد کردن و ورود به لاکت'),
+          SadafButton(
+            label: 'فعلاً رد کردن و ورود به لاکت',
+            kind: SadafButtonKind.text,
+            onTap: _finish,
           ),
         ],
       ],

@@ -273,7 +273,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('بیشتر'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('پشتیبان‌گیری و خروجی'), 200);
+    await tester.scrollUntilVisible(find.text('همگام‌سازی و پشتیبان'), 200);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('همگام‌سازی و پشتیبان').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('پشتیبان‌گیری و خروجی').first);
     await tester.pumpAndSettle();

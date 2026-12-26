@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
+import '../../design/tokens.dart';
 
 /// Iranian bank registry (step 5.6, R-052): every bank (and digital
 /// branch) with its Persian name, brand colour token and a logo
@@ -41,217 +42,217 @@ const bankRegistry = <String, BankInfo>{
     id: 'blu',
     name: 'بلوبانک',
     shortName: 'بلو',
-    color: LocketColors.bankBlu,
+    color: BankColors.bankBlu,
     motif: BankMotif.wave,
   ),
   'melli': BankInfo(
     id: 'melli',
     name: 'بانک ملی ایران',
     shortName: 'ملی',
-    color: LocketColors.bankMelli,
+    color: BankColors.bankMelli,
     motif: BankMotif.arc,
   ),
   'tejarat': BankInfo(
     id: 'tejarat',
     name: 'بانک تجارت',
     shortName: 'تجارت',
-    color: LocketColors.bankTejarat,
+    color: BankColors.bankTejarat,
     motif: BankMotif.bars,
   ),
   'sepah': BankInfo(
     id: 'sepah',
     name: 'بانک سپه',
     shortName: 'سپه',
-    color: LocketColors.bankSepah,
+    color: BankColors.bankSepah,
     motif: BankMotif.diamond,
   ),
   'refah': BankInfo(
     id: 'refah',
     name: 'بانک رفاه کارگران',
     shortName: 'رفاه',
-    color: LocketColors.bankRefah,
+    color: BankColors.bankRefah,
     motif: BankMotif.rings,
   ),
   'mellat': BankInfo(
     id: 'mellat',
     name: 'بانک ملت',
     shortName: 'ملت',
-    color: LocketColors.bankMellat,
+    color: BankColors.bankMellat,
     motif: BankMotif.triangle,
   ),
   'dima': BankInfo(
     id: 'dima',
     name: 'دیما (بانک ملت)',
     shortName: 'دیما',
-    color: LocketColors.bankDima,
+    color: BankColors.bankDima,
     motif: BankMotif.wave,
   ),
   'saderat': BankInfo(
     id: 'saderat',
     name: 'بانک صادرات ایران',
     shortName: 'صادرات',
-    color: LocketColors.bankSaderat,
+    color: BankColors.bankSaderat,
     motif: BankMotif.arc,
   ),
   'parsian': BankInfo(
     id: 'parsian',
     name: 'بانک پارسیان',
     shortName: 'پارسیان',
-    color: LocketColors.bankParsian,
+    color: BankColors.bankParsian,
     motif: BankMotif.diamond,
   ),
   'pasargad': BankInfo(
     id: 'pasargad',
     name: 'بانک پاسارگاد',
     shortName: 'پاسارگاد',
-    color: LocketColors.bankPasargad,
+    color: BankColors.bankPasargad,
     motif: BankMotif.bars,
   ),
   'saman': BankInfo(
     id: 'saman',
     name: 'بانک سامان',
     shortName: 'سامان',
-    color: LocketColors.bankSaman,
+    color: BankColors.bankSaman,
     motif: BankMotif.rings,
   ),
   'eghtesad_novin': BankInfo(
     id: 'eghtesad_novin',
     name: 'بانک اقتصاد نوین',
     shortName: 'اقتصاد نوین',
-    color: LocketColors.bankEghtesadNovin,
+    color: BankColors.bankEghtesadNovin,
     motif: BankMotif.triangle,
   ),
   'karafarin': BankInfo(
     id: 'karafarin',
     name: 'بانک کارآفرین',
     shortName: 'کارآفرین',
-    color: LocketColors.bankKarafarin,
+    color: BankColors.bankKarafarin,
     motif: BankMotif.arc,
   ),
   'sina': BankInfo(
     id: 'sina',
     name: 'بانک سینا',
     shortName: 'سینا',
-    color: LocketColors.bankSina,
+    color: BankColors.bankSina,
     motif: BankMotif.wave,
   ),
   'shahr': BankInfo(
     id: 'shahr',
     name: 'بانک شهر',
     shortName: 'شهر',
-    color: LocketColors.bankShahr,
+    color: BankColors.bankShahr,
     motif: BankMotif.bars,
   ),
   'ayandeh': BankInfo(
     id: 'ayandeh',
     name: 'بانک آینده',
     shortName: 'آینده',
-    color: LocketColors.bankAyandeh,
+    color: BankColors.bankAyandeh,
     motif: BankMotif.diamond,
   ),
   'dey': BankInfo(
     id: 'dey',
     name: 'بانک دی',
     shortName: 'دی',
-    color: LocketColors.bankDey,
+    color: BankColors.bankDey,
     motif: BankMotif.rings,
   ),
   'gardeshgari': BankInfo(
     id: 'gardeshgari',
     name: 'بانک گردشگری',
     shortName: 'گردشگری',
-    color: LocketColors.bankGardeshgari,
+    color: BankColors.bankGardeshgari,
     motif: BankMotif.wave,
   ),
   'iranzamin': BankInfo(
     id: 'iranzamin',
     name: 'بانک ایران‌زمین',
     shortName: 'ایران‌زمین',
-    color: LocketColors.bankIranZamin,
+    color: BankColors.bankIranZamin,
     motif: BankMotif.arc,
   ),
   'sarmayeh': BankInfo(
     id: 'sarmayeh',
     name: 'بانک سرمایه',
     shortName: 'سرمایه',
-    color: LocketColors.bankSarmayeh,
+    color: BankColors.bankSarmayeh,
     motif: BankMotif.bars,
   ),
   'maskan': BankInfo(
     id: 'maskan',
     name: 'بانک مسکن',
     shortName: 'مسکن',
-    color: LocketColors.bankMaskan,
+    color: BankColors.bankMaskan,
     motif: BankMotif.triangle,
   ),
   'keshavarzi': BankInfo(
     id: 'keshavarzi',
     name: 'بانک کشاورزی',
     shortName: 'کشاورزی',
-    color: LocketColors.bankKeshavarzi,
+    color: BankColors.bankKeshavarzi,
     motif: BankMotif.wave,
   ),
   'sanat_madan': BankInfo(
     id: 'sanat_madan',
     name: 'بانک صنعت و معدن',
     shortName: 'صنعت و معدن',
-    color: LocketColors.bankSanatMadan,
+    color: BankColors.bankSanatMadan,
     motif: BankMotif.diamond,
   ),
   'tosee_saderat': BankInfo(
     id: 'tosee_saderat',
     name: 'بانک توسعه صادرات',
     shortName: 'توسعه صادرات',
-    color: LocketColors.bankToseeSaderat,
+    color: BankColors.bankToseeSaderat,
     motif: BankMotif.arc,
   ),
   'post': BankInfo(
     id: 'post',
     name: 'پست‌بانک ایران',
     shortName: 'پست‌بانک',
-    color: LocketColors.bankPost,
+    color: BankColors.bankPost,
     motif: BankMotif.rings,
   ),
   'mehr_iran': BankInfo(
     id: 'mehr_iran',
     name: 'بانک قرض‌الحسنه مهر ایران',
     shortName: 'مهر ایران',
-    color: LocketColors.bankMehrIran,
+    color: BankColors.bankMehrIran,
     motif: BankMotif.rings,
   ),
   'resalat': BankInfo(
     id: 'resalat',
     name: 'بانک قرض‌الحسنه رسالت',
     shortName: 'رسالت',
-    color: LocketColors.bankResalat,
+    color: BankColors.bankResalat,
     motif: BankMotif.arc,
   ),
   'tosee_taavon': BankInfo(
     id: 'tosee_taavon',
     name: 'بانک توسعه تعاون',
     shortName: 'توسعه تعاون',
-    color: LocketColors.bankToseeTaavon,
+    color: BankColors.bankToseeTaavon,
     motif: BankMotif.bars,
   ),
   'khavarmianeh': BankInfo(
     id: 'khavarmianeh',
     name: 'بانک خاورمیانه',
     shortName: 'خاورمیانه',
-    color: LocketColors.bankKhavarMianeh,
+    color: BankColors.bankKhavarMianeh,
     motif: BankMotif.diamond,
   ),
   'bankino': BankInfo(
     id: 'bankino',
     name: 'بانکینو (بانک خاورمیانه)',
     shortName: 'بانکینو',
-    color: LocketColors.bankBankino,
+    color: BankColors.bankBankino,
     motif: BankMotif.wave,
   ),
   'wepod': BankInfo(
     id: 'wepod',
     name: 'ویپاد (بانک پاسارگاد)',
     shortName: 'ویپاد',
-    color: LocketColors.bankWepod,
+    color: BankColors.bankWepod,
     motif: BankMotif.wave,
   ),
 };
@@ -260,7 +261,7 @@ const unknownBank = BankInfo(
   id: 'unknown',
   name: 'بانک نامشخص',
   shortName: 'بانک',
-  color: LocketColors.bankUnknown,
+  color: BankColors.bankUnknown,
   motif: BankMotif.rings,
 );
 
@@ -276,12 +277,12 @@ List<Color> bankCardGradient(Color brand) {
 
   var t = 0.0;
   while (t < 0.65 &&
-      contrastWithWhite(Color.lerp(brand, LocketColors.cardShade, t)!) < 5.3) {
+      contrastWithWhite(Color.lerp(brand, BankColors.cardShade, t)!) < 5.3) {
     t += 0.05;
   }
-  final start = Color.lerp(brand, LocketColors.cardShade, t)!;
-  final mid = Color.lerp(brand, LocketColors.cardShade, t + 0.14)!;
-  final dark = Color.lerp(brand, LocketColors.cardShade, t + 0.28)!;
+  final start = Color.lerp(brand, BankColors.cardShade, t)!;
+  final mid = Color.lerp(brand, BankColors.cardShade, t + 0.14)!;
+  final dark = Color.lerp(brand, BankColors.cardShade, t + 0.28)!;
   return [start, mid, dark];
 }
 
@@ -318,10 +319,10 @@ class BankLogoMark extends StatelessWidget {
                   end: Alignment.bottomLeft,
                   colors: grad,
                 ),
-          color: glass ? LocketColors.onColor.withValues(alpha: 0.22) : null,
+          color: glass ? SadafColor.on.withValues(alpha: 0.22) : null,
           borderRadius: BorderRadius.circular(size * 0.31),
           border: glass
-              ? Border.all(color: LocketColors.onColor.withValues(alpha: 0.35))
+              ? Border.all(color: SadafColor.on.withValues(alpha: 0.35))
               : null,
         ),
         child: Stack(
@@ -330,7 +331,7 @@ class BankLogoMark extends StatelessWidget {
               child: CustomPaint(
                 painter: _MotifPainter(
                   bank.motif,
-                  LocketColors.onColor.withValues(alpha: glass ? 0.5 : 0.35),
+                  SadafColor.on.withValues(alpha: glass ? 0.5 : 0.35),
                 ),
               ),
             ),
@@ -338,7 +339,7 @@ class BankLogoMark extends StatelessWidget {
               child: Text(
                 bank.monogram,
                 style: TextStyle(
-                  color: LocketColors.onColor,
+                  color: SadafColor.on,
                   fontSize: size * 0.4,
                   fontWeight: FontWeight.w800,
                 ),

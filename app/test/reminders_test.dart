@@ -375,7 +375,9 @@ void main() {
     expect(find.textContaining('۳۰ ساله می‌شود'), findsOneWidget);
 
     // Mark the overdue one done from the list.
-    await tester.tap(find.byTooltip('انجام شد').first);
+    await tester.tap(find.bySemanticsLabel('گزینه‌های یادآوری').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('انجام شد').last);
     await tester.pumpAndSettle();
     expect(find.text('انجام‌شده'), findsOneWidget);
   });
@@ -385,12 +387,9 @@ void main() {
       _app(RemindersPage(database: db, scheduler: scheduler, clock: () => now)),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('یادآوری جدید'));
+    await tester.tap(find.bySemanticsLabel('یادآوری جدید'));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'عنوان یادآوری'),
-      'تمدید بیمه',
-    );
+    await tester.enterText(find.byType(TextField).first, 'تمدید بیمه');
     await tester.tap(find.text('ذخیره'));
     await tester.pumpAndSettle();
     expect(find.text('تمدید بیمه'), findsOneWidget);

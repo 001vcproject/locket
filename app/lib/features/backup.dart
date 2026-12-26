@@ -9,8 +9,10 @@ import '../core/jalali.dart';
 import '../core/money.dart';
 import '../core/sample_state.dart';
 import '../core/settings_store.dart';
-import '../core/theme.dart';
-import '../ui/components.dart';
+import '../design/accounting_ui.dart';
+import '../design/components.dart';
+import '../design/surfaces.dart';
+import '../design/tokens.dart';
 
 /// File save/pick seam so widget tests fake the platform dialogs.
 abstract interface class BackupFileGateway {
@@ -85,6 +87,10 @@ class BackupPage extends StatefulWidget {
 class _BackupPageState extends State<BackupPage> {
   bool _busy = false;
 
+  /// Last result as an inline banner (M05 saved/cancel/fail/
+  /// wrong/bad/newer/restored states), not a transient snack.
+  (String, SadafTone)? _result;
+
   BackupService? get _service =>
       widget.service ??
       (widget.database == null ? null : BackupService(widget.database!));
@@ -93,82 +99,48 @@ class _BackupPageState extends State<BackupPage> {
       widget.fileGateway ?? const PlatformBackupFileGateway();
 
   @override
-  Widget build(BuildContext context) {
-    return LocketWideCap(
-      child: Scaffold(
-        appBar: AppBar(title: const Text('پشتیبان‌گیری و خروجی')),
-        body: ListView(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            16,
-            16,
-            MediaQuery.sizeOf(context).width >= 600 ? 32 : 110,
-          ),
-          children: [
-            LocketCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Row(
-                    children: [
-                      LocketIconChip(icon: Icons.cloud_done_outlined),
-                      SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'پشتیبان رمزنگاری‌شده',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'یک فایل پشتیبان از داده‌های لاکت می‌سازد که فقط با '
-                    'گذرواژه پشتیبان باز می‌شود. این گذرواژه جدا از رمز '
-                    'قفل برنامه است و اگر فراموش شود، فایل پشتیبان '
-                    'دیگر قابل بازیابی نیست؛ آن را جای امن نگه دارید.',
-                    style: TextStyle(
-                      color: LocketColors.textSecondary,
-                      height: 1.7,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _export,
-                    icon: const Icon(Icons.download_outlined),
-                    label: const Text('ساختن فایل پشتیبان'),
-                  ),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _restore,
-                    icon: const Icon(Icons.upload_outlined),
-                    label: const Text('بازیابی از فایل پشتیبان'),
-                  ),
-                  if (_busy) ...[
-                    const SizedBox(height: 16),
-                    Center(
-                      child: Semantics(
-                        label: 'در حال بارگذاری',
-                        child: const CircularProgressIndicator(),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => SadafPage(
+    title: 'پشتیبان‌گیری و خروجی',
+    children: [
+      Text(
+        'پشتیبان رمزنگاری‌شده',
+        style: sadafText(SadafType.title, FontWeight.w800),
       ),
-    );
-  }
+      const SizedBox(height: SadafSpace.s2),
+      Text(
+        'یک فایل پشتیبان از داده‌های لاکت می‌سازد که فقط با '
+        'گذرواژه پشتیبان باز می‌شود. این گذرواژه جدا از رمز '
+        'قفل برنامه است و اگر فراموش شود، فایل پشتیبان '
+        'دیگر قابل بازیابی نیست؛ آن را جای امن نگه دارید.',
+        style: sadafText(SadafType.body, FontWeight.w400, SadafColor.ink2),
+      ),
+      if (_result != null) ...[
+        const SizedBox(height: SadafSpace.s4),
+        SadafBanner(
+          text: _result!.$1,
+          tone: _result!.$2,
+          icon: _result!.$2 == SadafTone.pos
+              ? Icons.check_circle_outline
+              : Icons.info_outline,
+        ),
+      ],
+      const SizedBox(height: SadafSpace.s5),
+      SadafButton(
+        label: 'ساختن فایل پشتیبان',
+        loading: _busy,
+        onTap: _busy ? null : _export,
+      ),
+      const SizedBox(height: SadafSpace.s3),
+      SadafButton(
+        label: 'بازیابی از فایل پشتیبان',
+        kind: SadafButtonKind.secondary,
+        onTap: _busy ? null : _restore,
+      ),
+    ],
+  );
 
-  void _snack(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+  void _show(String message, [SadafTone tone = SadafTone.neg]) {
+    if (mounted) setState(() => _result = (message, tone));
   }
 
   String _errorText(BackupException e) => switch (e.kind) {
@@ -183,11 +155,12 @@ class _BackupPageState extends State<BackupPage> {
   Future<void> _export() async {
     final service = _service;
     if (service == null) {
-      _snack('دیتابیس هنوز باز نشده است');
+      _show('دیتابیس هنوز باز نشده است');
       return;
     }
-    final passphrase = await showLocketSheet<String>(
+    final passphrase = await showSadafSheet<String>(
       context,
+      semanticLabel: 'گذرواژه پشتیبان',
       child: const _PassphraseSheet(exportMode: true),
     );
     if (passphrase == null || !mounted) return;
@@ -198,11 +171,13 @@ class _BackupPageState extends State<BackupPage> {
         service.suggestedFileName(),
         bytes,
       );
-      _snack(saved ? 'فایل پشتیبان ذخیره شد' : 'ذخیره پشتیبان لغو شد');
+      saved
+          ? _show('فایل پشتیبان ذخیره شد', SadafTone.pos)
+          : _show('ذخیره پشتیبان لغو شد', SadafTone.warn);
     } on BackupException catch (e) {
-      _snack(_errorText(e));
+      _show(_errorText(e));
     } catch (_) {
-      _snack('ساختن پشتیبان انجام نشد');
+      _show('ساختن پشتیبان انجام نشد');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -211,13 +186,14 @@ class _BackupPageState extends State<BackupPage> {
   Future<void> _restore() async {
     final service = _service;
     if (service == null) {
-      _snack('دیتابیس هنوز باز نشده است');
+      _show('دیتابیس هنوز باز نشده است');
       return;
     }
     final bytes = await _gateway.pickBackup();
     if (bytes == null || !mounted) return;
-    final passphrase = await showLocketSheet<String>(
+    final passphrase = await showSadafSheet<String>(
       context,
+      semanticLabel: 'گذرواژه فایل پشتیبان',
       child: const _PassphraseSheet(exportMode: false),
     );
     if (passphrase == null || !mounted) return;
@@ -226,39 +202,56 @@ class _BackupPageState extends State<BackupPage> {
       final summary = await service.inspect(bytes, passphrase);
       if (!mounted) return;
       final date = jalaliFromGregorian(summary.createdAt.toLocal());
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('بازیابی پشتیبان؟'),
-          content: Text(
-            'این پشتیبان در ${toPersianDigits('${date.day}')} '
-            '${date.monthName} ${toPersianDigits('${date.year}')} ساخته '
-            'شده و ${toPersianDigits('${summary.rowCount}')} رکورد دارد. '
-            'بازیابی، داده‌های فعلی لاکت را با داده‌های این فایل '
-            'جایگزین می‌کند و برگشت‌پذیر نیست.',
-            style: const TextStyle(height: 1.7),
+      final confirmed = await showSadafSheet<bool>(
+        context,
+        semanticLabel: 'بازیابی پشتیبان؟',
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'بازیابی پشتیبان؟',
+                style: sadafText(SadafType.title, FontWeight.w800),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              Text(
+                'این پشتیبان در ${toPersianDigits('${date.day}')} '
+                '${date.monthName} ${toPersianDigits('${date.year}')} ساخته '
+                'شده و ${toPersianDigits('${summary.rowCount}')} رکورد دارد. '
+                'بازیابی، داده‌های فعلی لاکت را با داده‌های این فایل '
+                'جایگزین می‌کند و برگشت‌پذیر نیست.',
+                style: sadafText(
+                  SadafType.body,
+                  FontWeight.w400,
+                  SadafColor.ink2,
+                ),
+              ),
+              const SizedBox(height: SadafSpace.s4),
+              SadafButton(
+                label: 'بازیابی کن',
+                kind: SadafButtonKind.danger,
+                onTap: () => Navigator.of(context).pop(true),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              SadafButton(
+                label: 'انصراف',
+                kind: SadafButtonKind.secondary,
+                onTap: () => Navigator.of(context).pop(false),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('انصراف'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('بازیابی کن'),
-            ),
-          ],
         ),
       );
       if (confirmed != true || !mounted) return;
       await service.restore(bytes, passphrase);
       // Restored settings apply immediately (step 4.5).
       await SettingsPersistence.reload();
-      _snack('پشتیبان بازیابی شد');
+      _show('پشتیبان بازیابی شد', SadafTone.pos);
     } on BackupException catch (e) {
-      _snack(_errorText(e));
+      _show(_errorText(e));
     } catch (_) {
-      _snack('بازیابی پشتیبان انجام نشد');
+      _show('بازیابی پشتیبان انجام نشد');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -291,11 +284,12 @@ class _PassphraseSheetState extends State<_PassphraseSheet> {
   @override
   Widget build(BuildContext context) {
     final strength = backupPassphraseStrength(_first.text);
+    final strengthLabels = ['خیلی ضعیف', 'ضعیف', 'متوسط', 'قوی'];
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        20,
-        20,
-        20,
+        16,
+        4,
+        16,
         20 + MediaQuery.viewInsetsOf(context).bottom,
       ),
       child: Column(
@@ -304,9 +298,9 @@ class _PassphraseSheetState extends State<_PassphraseSheet> {
         children: [
           Text(
             widget.exportMode ? 'گذرواژه پشتیبان' : 'گذرواژه فایل پشتیبان',
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            style: sadafText(SadafType.title, FontWeight.w800),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: SadafSpace.s2),
           Text(
             widget.exportMode
                 ? 'گذرواژه‌ای جدا از رمز قفل برنامه انتخاب کنید؛ '
@@ -314,59 +308,56 @@ class _PassphraseSheetState extends State<_PassphraseSheet> {
                       'نویسه. بدون آن فایل پشتیبان باز نمی‌شود.'
                 : 'گذرواژه‌ای را که هنگام ساختن این پشتیبان انتخاب '
                       'کردید وارد کنید.',
-            style: const TextStyle(
-              color: LocketColors.textSecondary,
-              height: 1.7,
-            ),
+            style: sadafText(SadafType.sm, FontWeight.w400, SadafColor.ink2),
           ),
-          const SizedBox(height: 16),
-          TextField(
+          const SizedBox(height: SadafSpace.s4),
+          SadafField(
+            label: widget.exportMode
+                ? 'گذرواژه پشتیبان'
+                : 'گذرواژه فایل پشتیبان',
             controller: _first,
             autofocus: true,
+            obscure: _obscure,
+            ltr: true,
+            error: _error,
             textInputAction: widget.exportMode
                 ? TextInputAction.next
                 : TextInputAction.done,
             onSubmitted: widget.exportMode ? null : (_) => _submit(),
-            obscureText: _obscure,
-            textDirection: TextDirection.ltr,
             onChanged: (_) => setState(() => _error = null),
-            decoration: InputDecoration(
-              labelText: 'گذرواژه پشتیبان',
-              suffixIcon: IconButton(
-                tooltip: _obscure ? 'نمایش گذرواژه' : 'پنهان کردن گذرواژه',
-                icon: Icon(
-                  _obscure
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                ),
-                onPressed: () => setState(() => _obscure = !_obscure),
+            suffix: IconButton(
+              tooltip: _obscure ? 'نمایش گذرواژه' : 'پنهان کردن گذرواژه',
+              icon: Icon(
+                _obscure
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
               ),
+              onPressed: () => setState(() => _obscure = !_obscure),
             ),
           ),
           if (widget.exportMode) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: SadafSpace.s2),
             _StrengthHint(strength: strength),
-            const SizedBox(height: 12),
-            TextField(
+            const SizedBox(height: SadafSpace.s1),
+            Text(
+              'قدرت گذرواژه: ${strengthLabels[strength]}',
+              style: sadafText(SadafType.cap, FontWeight.w600, SadafColor.ink2),
+            ),
+            const SizedBox(height: SadafSpace.s3),
+            SadafField(
+              label: 'تکرار گذرواژه پشتیبان',
               controller: _second,
+              obscure: _obscure,
+              ltr: true,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _submit(),
-              obscureText: _obscure,
-              textDirection: TextDirection.ltr,
               onChanged: (_) => setState(() => _error = null),
-              decoration: const InputDecoration(
-                labelText: 'تکرار گذرواژه پشتیبان',
-              ),
             ),
           ],
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(_error!, style: const TextStyle(color: LocketColors.danger)),
-          ],
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _submit,
-            child: Text(widget.exportMode ? 'ادامه' : 'بررسی فایل'),
+          const SizedBox(height: SadafSpace.s4),
+          SadafButton(
+            label: widget.exportMode ? 'ادامه' : 'بررسی فایل',
+            onTap: _submit,
           ),
         ],
       ),
@@ -402,12 +393,11 @@ class _StrengthHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final labels = ['خیلی کوتاه', 'ضعیف', 'متوسط', 'قوی'];
     final colors = [
-      LocketColors.danger,
-      LocketColors.warning,
-      LocketColors.accent,
-      LocketColors.positive,
+      SadafColor.neg,
+      SadafColor.warn,
+      SadafColor.accent,
+      SadafColor.pos,
     ];
     return Row(
       children: [
@@ -416,22 +406,13 @@ class _StrengthHint extends StatelessWidget {
             child: Container(
               height: 4,
               decoration: BoxDecoration(
-                color: i < strength ? colors[strength] : LocketColors.separator,
+                color: i < strength ? colors[strength] : SadafColor.line,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
           ),
           if (i < 2) const SizedBox(width: 6),
         ],
-        const SizedBox(width: 10),
-        Text(
-          labels[strength],
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: colors[strength],
-          ),
-        ),
       ],
     );
   }

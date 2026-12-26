@@ -14,8 +14,8 @@ import 'core/settings_store.dart';
 import 'core/theme.dart';
 import 'core/windows_store_guard.dart';
 import 'features/lock.dart';
-import 'ui/components.dart';
-import 'ui/motion.dart';
+import 'design/motion.dart';
+import 'design/tokens.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -124,20 +124,19 @@ class _LocketAppState extends State<LocketApp> {
       title: 'Locket',
       scrollBehavior: const _LocketScrollBehavior(),
       debugShowCheckedModeBanner: false,
-      // Opaque slide transitions (R-067): routes are transparent
-      // over the ambient mesh, so the default fade showed the page
-      // underneath ghosting through during navigation (owner video).
-      // Each incoming route paints its own ambient background and
-      // slides in from the trailing edge (left in RTL).
+      // Sadaf push (Stage 3, MOTION.md everyday motion): enter
+      // from the left 40px + fade, 220ms; pop reverses. Each
+      // route paints its own ambient background, so nothing
+      // ghosts through (R-067). Reduced motion: instant.
       theme: locketTheme().copyWith(
         pageTransitionsTheme: const PageTransitionsTheme(
           builders: {
-            TargetPlatform.android: _OpaqueSlideTransitions(),
-            TargetPlatform.windows: _OpaqueSlideTransitions(),
-            TargetPlatform.iOS: _OpaqueSlideTransitions(),
-            TargetPlatform.macOS: _OpaqueSlideTransitions(),
-            TargetPlatform.linux: _OpaqueSlideTransitions(),
-            TargetPlatform.fuchsia: _OpaqueSlideTransitions(),
+            TargetPlatform.android: SadafPageTransitions(),
+            TargetPlatform.windows: SadafPageTransitions(),
+            TargetPlatform.iOS: SadafPageTransitions(),
+            TargetPlatform.macOS: SadafPageTransitions(),
+            TargetPlatform.linux: SadafPageTransitions(),
+            TargetPlatform.fuchsia: SadafPageTransitions(),
           },
         ),
       ),
@@ -198,7 +197,7 @@ class _LocketAppState extends State<LocketApp> {
                       },
                     ),
                   },
-                  child: AmbientBackground(child: child!),
+                  child: SadafAmbient(child: child!),
                 ),
               ),
             );
@@ -209,77 +208,6 @@ class _LocketAppState extends State<LocketApp> {
         lockService: widget.lockService,
         openDatabase: widget.openDatabase,
         onboardingGate: widget.onboardingGate,
-      ),
-    );
-  }
-}
-
-class _OpaqueSlideTransitions extends PageTransitionsBuilder {
-  const _OpaqueSlideTransitions();
-  @override
-  Widget buildTransitions<T>(
-    PageRoute<T> route,
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) {
-    // Step 10.2: reduce-motion / accessible navigation means
-    // no slide/fade on navigation either.
-    if (MediaQuery.disableAnimationsOf(context)) {
-      return AmbientBackground(child: child);
-    }
-    // Step 10.2b (R-070): iOS push character. The incoming page
-    // slides in from the trailing edge (left in RTL) on the
-    // spring with a whisper of scale, while the page underneath
-    // parallaxes toward the leading edge and dims under a scrim,
-    // exactly the depth cue iOS navigation uses. Transform and
-    // opacity only; the ambient background keeps it opaque
-    // (R-067 ghosting stays fixed).
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: LocketMotion.spring,
-      reverseCurve: Curves.easeInCubic,
-    );
-    final parallax = CurvedAnimation(
-      parent: secondaryAnimation,
-      curve: LocketMotion.spring,
-      reverseCurve: Curves.easeInCubic,
-    );
-    return AmbientBackground(
-      child: AnimatedBuilder(
-        animation: Listenable.merge([curved, parallax]),
-        builder: (context, child) {
-          final push = curved.value;
-          final covered = parallax.value;
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              Transform.translate(
-                offset: Offset(
-                  -0.28 * (1 - push) + 0.07 * covered,
-                  0,
-                ).scale(MediaQuery.sizeOf(context).width, 1),
-                child: Transform.scale(
-                  scale: 0.985 + 0.015 * push - 0.02 * covered,
-                  child: Opacity(
-                    opacity: (0.35 + 0.65 * push).clamp(0, 1),
-                    child: child,
-                  ),
-                ),
-              ),
-              if (covered > 0)
-                IgnorePointer(
-                  child: ColoredBox(
-                    color: LocketColors.shadowInk.withValues(
-                      alpha: 0.14 * covered,
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-        child: child,
       ),
     );
   }

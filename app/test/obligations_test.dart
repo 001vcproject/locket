@@ -413,10 +413,7 @@ void main() {
     await tester.tap(find.text('تسویه نقدی'));
     await tester.pumpAndSettle();
     // Default amount is the next due (full remaining); pay half.
-    await tester.enterText(
-      find.widgetWithText(TextField, 'مبلغ پرداختی به تومان'),
-      '۵۰۰٬۰۰۰',
-    );
+    await tester.enterText(find.byType(TextField).first, '۵۰۰٬۰۰۰');
     await tester.tap(find.text('ثبت تسویه نقدی'));
     await tester.pumpAndSettle();
     final after = await obligations.get(entry.obligation.id);
@@ -431,18 +428,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('مورد جدید'));
+    await tester.tap(find.bySemanticsLabel('مورد جدید'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('اقساط'));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'عنوان'),
-      'وام خودرو',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'مبلغ کل اقساط به تومان'),
-      '۱۲۰۰۰۰۰۰',
-    );
+    await tester.enterText(find.byType(TextField).at(0), 'وام خودرو');
+    await tester.enterText(find.byType(TextField).at(1), '۱۲۰۰۰۰۰۰');
     await tester.tap(find.text('ذخیره'));
     await tester.pumpAndSettle();
     expect(find.text('وام خودرو'), findsOneWidget);

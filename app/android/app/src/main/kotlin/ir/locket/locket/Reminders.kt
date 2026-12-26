@@ -258,6 +258,10 @@ class ReminderBootReceiver : BroadcastReceiver() {
             intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             ReminderStore.schedule(context)
+            // R-079: the ongoing status notification also dies
+            // with the process/reboot; restore it if the owner
+            // left SMS tracking on.
+            PersistentNotification.restoreIfWanted(context)
         }
     }
 }

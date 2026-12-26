@@ -1,48 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Legacy colour names kept for unmigrated screens (Phase 2 stages
-/// replace them screen by screen); values now come from the Sadaf
-/// tokens in app/lib/design/tokens.dart (R-092 Stage 1). Light only.
-abstract final class LocketColors {
-  static const canvas = Color(0xFFEEF1F8);
-  static const surface = Color(0xFFFFFFFF);
-  static const sunken = Color(0xFFFAFBFE);
-  static const textPrimary = Color(0xFF10152A);
-  static const textSecondary = Color(0xFF333A52);
-  static const textDisabled = Color(0xFF9CA3AF);
-  static const accent = Color(0xFF2148C9);
-  static const accentSoft = Color(0x1C2148C9);
-  static const positive = Color(0xFF0A6B47);
-  static const positiveSoft = Color(0x1F0A6B47);
-  static const danger = Color(0xFFA8261D);
-  static const dangerSoft = Color(0x1AA8261D);
-  static const warning = Color(0xFF7A4B00);
-  static const warningSoft = Color(0x29BE7D00);
-  static const separator = Color(0x1A3C4664);
-  // Design-skills pass (R-065): literal colours that used to sit in
-  // feature/component code now live here as tokens (Hallmark floor).
-  static const onColor = Color(0xFFFFFFFF);
-  static const shadowInk = Color(0xFF0B1526);
+import '../design/tokens.dart';
+
+/// Bank brand colours (step 5.6, R-052): real material on the
+/// bank cards; the registry in features/accounting/banks.dart
+/// pairs each colour with a code-drawn logo mark. All other
+/// colours are Sadaf tokens (R-092 Stage 11 removed the legacy
+/// colour names now every screen is rebuilt).
+abstract final class BankColors {
   static const cardShade = Color(0xFF0B1030);
-  static const switchOffTrack = Color(0xFFB9C0CF);
-  static const switchOffOutline = Color(0xFF8A93A5);
-  static const sheetHandle = Color(0xFF7A818E);
-  static const meshBaseTop = Color(0xFFEEF1F8);
-  static const meshBaseMid = Color(0xFFEEF1F8);
-  static const meshBaseBottom = Color(0xFFEEF1F8);
-  static const meshPeach = Color(0xFFFFAD84);
-  static const meshPeriwinkle = Color(0xFF7FAEFF);
-  static const meshLavender = Color(0xFFC4ADFF);
-  static const meshMint = Color(0xFF86E0C4);
-  // Bank brand colours (step 5.6, R-052): real material on the
-  // bank cards, kept as tokens so no feature file invents its own
-  // hex. The registry in features/accounting/banks.dart pairs each
-  // colour with a code-drawn logo mark; no scraped logo assets.
-  static const teal = Color(0xFF0B7285);
-  static const tealSoft = Color(0xFFE6F5F8);
-  static const plum = Color(0xFF593BCE);
-  static const plumSoft = Color(0xFFF1EDFD);
-  static const accentDeep = Color(0xFF17337F);
   static const bankBlu = Color(0xFF2456E6);
   static const bankMellat = Color(0xFFC1272D);
   static const bankMelli = Color(0xFF0E7C86);
@@ -89,19 +55,19 @@ abstract final class LocketRadius {
 final WidgetStateProperty<Color?> _focusOverlay =
     WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.focused)
-          ? LocketColors.accent.withValues(alpha: 0.18)
+          ? SadafColor.accent.withValues(alpha: 0.18)
           : states.contains(WidgetState.pressed)
-          ? LocketColors.accent.withValues(alpha: 0.14)
+          ? SadafColor.accent.withValues(alpha: 0.14)
           : states.contains(WidgetState.hovered)
-          ? LocketColors.accent.withValues(alpha: 0.08)
+          ? SadafColor.accent.withValues(alpha: 0.08)
           : null,
     );
 
 ThemeData locketTheme() {
   final scheme = ColorScheme.fromSeed(
-    seedColor: LocketColors.accent,
+    seedColor: SadafColor.accent,
     brightness: Brightness.light,
-  ).copyWith(surface: LocketColors.surface);
+  ).copyWith(surface: SadafColor.white);
   return ThemeData(
     useMaterial3: true,
     brightness: Brightness.light,
@@ -113,10 +79,10 @@ ThemeData locketTheme() {
     // system 7/10/12): the Material defaults measured ~4% alpha
     // and Tab/hover screenshots were pixel-identical to rest
     // (audit). Accent tints at clearly visible strength.
-    focusColor: LocketColors.accent.withValues(alpha: 0.16),
-    hoverColor: LocketColors.accent.withValues(alpha: 0.08),
-    splashColor: LocketColors.accent.withValues(alpha: 0.12),
-    highlightColor: LocketColors.accent.withValues(alpha: 0.08),
+    focusColor: SadafColor.accent.withValues(alpha: 0.16),
+    hoverColor: SadafColor.accent.withValues(alpha: 0.08),
+    splashColor: SadafColor.accent.withValues(alpha: 0.12),
+    highlightColor: SadafColor.accent.withValues(alpha: 0.08),
     // Vazirmatn bundled locally (OFL, assets/fonts/OFL.txt).
     // Never fetch fonts at runtime.
     fontFamily: 'Vazirmatn',
@@ -126,7 +92,7 @@ ThemeData locketTheme() {
     // and a hard edge once content scrolled under it.
     appBarTheme: const AppBarThemeData(
       backgroundColor: Colors.transparent,
-      foregroundColor: LocketColors.textPrimary,
+      foregroundColor: SadafColor.ink,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
@@ -136,7 +102,7 @@ ThemeData locketTheme() {
         fontSize: 18,
         fontWeight: FontWeight.w700,
         height: 1.55,
-        color: LocketColors.textPrimary,
+        color: SadafColor.ink,
       ),
     ),
     // Icon-only buttons are 48x48 touch targets (design system
@@ -148,11 +114,11 @@ ThemeData locketTheme() {
       style: IconButton.styleFrom(minimumSize: const Size(48, 48)).copyWith(
         overlayColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.focused)
-              ? LocketColors.accent.withValues(alpha: 0.18)
+              ? SadafColor.accent.withValues(alpha: 0.18)
               : states.contains(WidgetState.pressed)
-              ? LocketColors.accent.withValues(alpha: 0.14)
+              ? SadafColor.accent.withValues(alpha: 0.14)
               : states.contains(WidgetState.hovered)
-              ? LocketColors.accent.withValues(alpha: 0.08)
+              ? SadafColor.accent.withValues(alpha: 0.08)
               : null,
         ),
       ),
@@ -160,7 +126,7 @@ ThemeData locketTheme() {
     cardTheme: CardThemeData(
       // Translucent white over the ambient mesh = the prototype
       // glass card; opaque white read as flat Material (R-064).
-      color: LocketColors.surface,
+      color: SadafColor.white,
       elevation: 0,
       // No default 4dp margin: account/notebook/vault cards sat 4dp
       // inside the screen padding and misaligned with their titles
@@ -168,7 +134,7 @@ ThemeData locketTheme() {
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(LocketRadius.lg),
-        side: const BorderSide(color: LocketColors.separator),
+        side: const BorderSide(color: SadafColor.line),
       ),
     ),
     // Switches use the accent token, not the seed-derived slate the
@@ -176,16 +142,16 @@ ThemeData locketTheme() {
     // off track is a clearly visible grey like the prototype; sunken
     // on white with a separator outline was almost invisible (audit).
     switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.all(LocketColors.onColor),
+      thumbColor: WidgetStateProperty.all(SadafColor.on),
       trackColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? LocketColors.accent
-            : LocketColors.switchOffTrack,
+            ? SadafColor.accent
+            : const Color(0xFFB9C0CF),
       ),
       trackOutlineColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? LocketColors.accent
-            : LocketColors.switchOffOutline,
+            ? SadafColor.accent
+            : const Color(0xFF8A93A5),
       ),
     ),
     // Segmented control: sunken track with a white selected thumb,
@@ -196,13 +162,13 @@ ThemeData locketTheme() {
       style: ButtonStyle(
         backgroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? LocketColors.surface
-              : LocketColors.sunken,
+              ? SadafColor.white
+              : SadafColor.row,
         ),
         foregroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? LocketColors.textPrimary
-              : LocketColors.textSecondary,
+              ? SadafColor.ink
+              : SadafColor.ink2,
         ),
         textStyle: WidgetStateProperty.resolveWith(
           (states) => TextStyle(
@@ -212,9 +178,7 @@ ThemeData locketTheme() {
                 : FontWeight.w500,
           ),
         ),
-        side: WidgetStateProperty.all(
-          const BorderSide(color: LocketColors.sunken),
-        ),
+        side: WidgetStateProperty.all(const BorderSide(color: SadafColor.row)),
         overlayColor: _focusOverlay,
       ),
     ),
@@ -223,26 +187,102 @@ ThemeData locketTheme() {
     // chips and segmented controls relied on the ~4% default
     // overlay the audit measured as invisible. Chips also get
     // taller padding so rows reach a 48dp target.
+    // Stage 2 (R-092) owner catch: plain FilledButtons used the
+    // seed-derived primary, a washed-out slate that read as
+    // disabled. Enabled = full accent; disabled = accent at 45%
+    // over canvas with secondary text, so states differ clearly.
     textButtonTheme: TextButtonThemeData(
-      style: ButtonStyle(overlayColor: _focusOverlay),
+      style: ButtonStyle(
+        overlayColor: _focusOverlay,
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? SadafColor.disabled
+              : SadafColor.accent,
+        ),
+        textStyle: WidgetStateProperty.all(
+          const TextStyle(
+            fontFamily: 'Vazirmatn',
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: ButtonStyle(overlayColor: _focusOverlay),
+      style: ButtonStyle(
+        overlayColor: _focusOverlay,
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? SadafColor.accent.withValues(alpha: 0.35)
+              : SadafColor.accent,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? SadafColor.ink2
+              : SadafColor.on,
+        ),
+        minimumSize: WidgetStateProperty.all(const Size(0, 52)),
+        shape: WidgetStateProperty.all(const StadiumBorder()),
+        textStyle: WidgetStateProperty.all(
+          const TextStyle(
+            fontFamily: 'Vazirmatn',
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
-      style: ButtonStyle(overlayColor: _focusOverlay),
+      style: ButtonStyle(
+        overlayColor: _focusOverlay,
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? SadafColor.accent.withValues(alpha: 0.35)
+              : SadafColor.accent,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? SadafColor.ink2
+              : SadafColor.on,
+        ),
+        minimumSize: WidgetStateProperty.all(const Size(0, 52)),
+        shape: WidgetStateProperty.all(const StadiumBorder()),
+      ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: ButtonStyle(overlayColor: _focusOverlay),
+      style: ButtonStyle(
+        overlayColor: _focusOverlay,
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? SadafColor.disabled
+              : SadafColor.accent,
+        ),
+        side: WidgetStateProperty.resolveWith(
+          (states) => BorderSide(
+            color: states.contains(WidgetState.disabled)
+                ? SadafColor.line
+                : SadafColor.accent.withValues(alpha: 0.55),
+          ),
+        ),
+        minimumSize: WidgetStateProperty.all(const Size(0, 52)),
+        shape: WidgetStateProperty.all(const StadiumBorder()),
+        textStyle: WidgetStateProperty.all(
+          const TextStyle(
+            fontFamily: 'Vazirmatn',
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
     ),
     chipTheme: ChipThemeData(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
       labelPadding: const EdgeInsets.symmetric(horizontal: 4),
       // R-088 prototype filter chips: white idle, ink-black active.
-      backgroundColor: LocketColors.surface.withValues(alpha: 0.85),
-      selectedColor: LocketColors.textPrimary,
-      checkmarkColor: LocketColors.onColor,
-      side: const BorderSide(color: LocketColors.separator),
+      backgroundColor: SadafColor.white.withValues(alpha: 0.85),
+      selectedColor: SadafColor.ink,
+      checkmarkColor: SadafColor.on,
+      side: const BorderSide(color: SadafColor.line),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(LocketRadius.full),
       ),
@@ -250,60 +290,58 @@ ThemeData locketTheme() {
         fontFamily: 'Vazirmatn',
         fontSize: 12.5,
         fontWeight: FontWeight.w600,
-        color: LocketColors.textSecondary,
+        color: SadafColor.ink2,
       ),
       secondaryLabelStyle: const TextStyle(
         fontFamily: 'Vazirmatn',
         fontSize: 12.5,
         fontWeight: FontWeight.w700,
-        color: LocketColors.onColor,
+        color: SadafColor.on,
       ),
     ),
     checkboxTheme: CheckboxThemeData(
       overlayColor: _focusOverlay,
       fillColor: WidgetStateProperty.resolveWith(
         (states) =>
-            states.contains(WidgetState.selected) ? LocketColors.accent : null,
+            states.contains(WidgetState.selected) ? SadafColor.accent : null,
       ),
     ),
     sliderTheme: SliderThemeData(
-      overlayColor: LocketColors.accent.withValues(alpha: 0.18),
-      activeTrackColor: LocketColors.accent,
-      thumbColor: LocketColors.accent,
+      overlayColor: SadafColor.accent.withValues(alpha: 0.18),
+      activeTrackColor: SadafColor.accent,
+      thumbColor: SadafColor.accent,
     ),
     // Unified chic glass inputs app-wide (R-080): soft translucent
     // fill, generous radius, hairline border, accent focus ring.
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
-      fillColor: LocketColors.surface.withValues(alpha: 0.72),
-      hintStyle: const TextStyle(color: LocketColors.textSecondary),
-      labelStyle: const TextStyle(color: LocketColors.textSecondary),
+      fillColor: SadafColor.white.withValues(alpha: 0.72),
+      hintStyle: const TextStyle(color: SadafColor.ink2),
+      labelStyle: const TextStyle(color: SadafColor.ink2),
       floatingLabelStyle: const TextStyle(
-        color: LocketColors.accent,
+        color: SadafColor.accent,
         fontWeight: FontWeight.w700,
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(18),
-        borderSide: BorderSide(
-          color: LocketColors.surface.withValues(alpha: 0.9),
-        ),
+        borderSide: BorderSide(color: SadafColor.white.withValues(alpha: 0.9)),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(18),
-        borderSide: const BorderSide(color: LocketColors.separator),
+        borderSide: const BorderSide(color: SadafColor.line),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(18),
-        borderSide: const BorderSide(color: LocketColors.accent, width: 1.6),
+        borderSide: const BorderSide(color: SadafColor.accent, width: 1.6),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(18),
-        borderSide: const BorderSide(color: LocketColors.danger),
+        borderSide: const BorderSide(color: SadafColor.neg),
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(18),
-        borderSide: const BorderSide(color: LocketColors.danger, width: 1.6),
+        borderSide: const BorderSide(color: SadafColor.neg, width: 1.6),
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
@@ -324,20 +362,28 @@ ThemeData locketTheme() {
       radius: const Radius.circular(4),
       thumbColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.hovered)
-            ? LocketColors.accent.withValues(alpha: 0.55)
-            : LocketColors.textDisabled.withValues(alpha: 0.7),
+            ? SadafColor.accent.withValues(alpha: 0.55)
+            : SadafColor.disabled.withValues(alpha: 0.7),
       ),
       trackVisibility: WidgetStateProperty.all(false),
     ),
-    floatingActionButtonTheme: const FloatingActionButtonThemeData(
-      backgroundColor: LocketColors.accent,
-      foregroundColor: LocketColors.onColor,
-      elevation: 6,
-      shape: StadiumBorder(),
+    // No outline in any state (owner catch 2026-12-26: thick black
+    // ring in captures). Explicit side:none + accent focus/hover
+    // tints so keyboard focus never paints a dark default ring.
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: SadafColor.accent,
+      foregroundColor: SadafColor.on,
+      elevation: 0,
+      focusElevation: 0,
+      hoverElevation: 0,
+      focusColor: SadafColor.accent.withValues(alpha: 0.16),
+      hoverColor: SadafColor.on.withValues(alpha: 0.10),
+      splashColor: SadafColor.on.withValues(alpha: 0.16),
+      shape: const StadiumBorder(side: BorderSide.none),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: LocketColors.surface,
-      indicatorColor: LocketColors.accentSoft,
+      backgroundColor: SadafColor.white,
+      indicatorColor: SadafColor.accentSoft,
       labelTextStyle: WidgetStateProperty.all(
         const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
       ),

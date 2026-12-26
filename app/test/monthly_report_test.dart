@@ -440,14 +440,17 @@ void main() {
       await tester.pump();
 
       // Previous month shows Azar totals.
-      await tester.scrollUntilVisible(find.text('دی ۱۴۰۴'), -300);
-      await tester.tap(find.byTooltip('ماه قبل'));
+      await tester.drag(find.byType(ListView), const Offset(0, 2400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('report-prev-month')));
       await tester.pumpAndSettle();
       expect(find.text('آذر ۱۴۰۴'), findsOneWidget);
-      expect(find.textContaining('۱۵٬۹۹۹٬۶۵۰'), findsOneWidget);
+      expect(find.textContaining('۱۵٬۹۹۹٬۶۵۰'), findsWidgets);
 
       // Empty month state.
-      await tester.tap(find.byTooltip('ماه قبل'));
+      await tester.drag(find.byType(ListView), const Offset(0, 2400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('report-prev-month')));
       await tester.pumpAndSettle();
       expect(find.text('آبان ۱۴۰۴'), findsOneWidget);
       expect(find.textContaining('تراکنشی ثبت نشده'), findsOneWidget);

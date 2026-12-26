@@ -473,6 +473,9 @@ void main() {
       kdfParams: PinKdfParams.test,
       random: Random(21),
     );
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
         theme: locketTheme(),
@@ -493,14 +496,10 @@ void main() {
     await tester.enterText(find.byType(TextField).last, _password);
     await tester.tap(find.text('راه‌اندازی رمزنگاری همگام‌سازی'));
     await tester.pumpAndSettle();
-    // Recovery key visible once, done button gated by checkbox.
+    // Recovery key visible once; the Sadaf primary button label
+    // is the saving affirmation itself (S07).
     expect(find.textContaining('فقط همین یک بار'), findsOneWidget);
-    final done = find.widgetWithText(FilledButton, 'ذخیره کردم');
-    expect(tester.widget<FilledButton>(done).onPressed, isNull);
-    await tester.tap(find.byType(Checkbox));
-    await tester.pumpAndSettle();
-    expect(tester.widget<FilledButton>(done).onPressed, isNotNull);
-    await tester.tap(done);
+    await tester.tap(find.text('کلید بازیابی را ذخیره کردم'));
     await tester.pumpAndSettle();
     // Back to signed-in card, key no longer shown.
     expect(find.textContaining('فقط همین یک بار'), findsNothing);

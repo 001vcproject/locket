@@ -7,7 +7,7 @@ import 'package:locket/core/sample_state.dart';
 import 'package:locket/core/settings.dart';
 import 'package:locket/features/accounting/senders_page.dart';
 import 'package:locket/features/accounting/sms_inbox.dart';
-import 'package:locket/features/sample_pages.dart';
+import 'package:locket/features/more.dart';
 import 'package:material_ui/material_ui.dart';
 
 Future<void> _unlock(WidgetTester tester) async {
@@ -30,7 +30,7 @@ void main() {
     // Phase-6 audit: with a real database, global search lists
     // real rows only; the old sample salary row is gone.
     await _unlock(tester);
-    await tester.tap(find.byTooltip('جست‌وجو'));
+    await tester.tap(find.bySemanticsLabel('جست‌وجو'));
     await tester.pumpAndSettle();
     expect(find.text('داده نمونه'), findsNothing);
     await tester.enterText(find.byType(TextField).first, 'حقوق');
@@ -45,7 +45,7 @@ void main() {
     await tester.tap(find.text('دفترچه').last);
     await tester.pumpAndSettle();
     expect(find.text('یادداشت نمونه'), findsNothing);
-    await tester.tap(find.text('یادداشت جدید'));
+    await tester.tap(find.bySemanticsLabel('یادداشت جدید'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('یادداشت جدید').last);
     await tester.pumpAndSettle();
@@ -54,7 +54,7 @@ void main() {
       'یادداشت واقعی',
     );
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.tap(find.bySemanticsLabel('بازگشت'));
     await tester.pumpAndSettle();
     expect(find.text('یادداشت واقعی'), findsOneWidget);
   });
@@ -88,12 +88,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('تأیید'), findsNWidgets(2));
-    expect(find.text('رد'), findsNWidgets(2));
-    await tester.tap(find.text('تأیید').first);
+    // Button plus swipe-action label per pending sender.
+    expect(find.text('تأیید'), findsNWidgets(4));
+    expect(find.text('رد'), findsNWidgets(4));
+    await tester.tap(find.text('تأیید').at(1));
     await tester.pumpAndSettle();
     expect(pendingSmsSenders.value, 1);
-    await tester.tap(find.text('رد'));
+    await tester.tap(find.text('رد').at(1));
     await tester.pumpAndSettle();
     expect(pendingSmsSenders.value, 0);
     expect(find.text('فرستنده‌ای در انتظار تأیید نیست.'), findsOneWidget);
@@ -101,43 +102,19 @@ void main() {
     expect(find.text('ردشده'), findsOneWidget);
   });
 
-  testWidgets('choice page pick sticks in shared settings', (tester) async {
+  testWidgets('choice sheet pick sticks in shared settings', (tester) async {
+    addTearDown(() => autoLockSetting.value = '۵ دقیقه');
     await tester.pumpWidget(
-      MaterialApp(
-        home: Directionality(
-          textDirection: TextDirection.rtl,
-          child: ChoicePage(
-            title: 'قفل خودکار',
-            options: const ['فوری', '۱ دقیقه', '۵ دقیقه'],
-            setting: autoLockSetting,
-          ),
-        ),
+      const MaterialApp(
+        locale: Locale('fa', 'IR'),
+        home: SettingsGroupPage(groupId: 'security'),
       ),
     );
+    await tester.tap(find.text('قفل خودکار'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('۱ دقیقه'));
     await tester.pumpAndSettle();
     expect(autoLockSetting.value, '۱ دقیقه');
-    expect(find.byIcon(Icons.check), findsOneWidget);
-  });
-
-  testWidgets('transaction category save sticks in the list', (tester) async {
-    final tx = sampleTransactions.firstWhere((t) => t.title == 'اسنپ‌فود');
-    tx.category = 'بدون دسته';
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Directionality(
-          textDirection: TextDirection.rtl,
-          child: TransactionsView(),
-        ),
-      ),
-    );
-    await tester.tap(find.text('اسنپ‌فود'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('خوراک'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('ثبت دسته'));
-    await tester.pumpAndSettle();
-    expect(tx.category, 'خوراک');
   });
 
   testWidgets('notifications bell opens the real center', (tester) async {
@@ -147,7 +124,7 @@ void main() {
     pendingSmsSenders.value = 0;
     openDiscrepancies.value = 0;
     await _unlock(tester);
-    await tester.tap(find.byTooltip('اعلان‌ها، ۰ مورد نیازمند توجه'));
+    await tester.tap(find.bySemanticsLabel('اعلان‌ها، ۰ مورد'));
     await tester.pumpAndSettle();
     expect(find.textContaining('اعلانی نیست'), findsOneWidget);
     expect(find.textContaining('داده نمونه'), findsNothing);

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:locket/core/app_lock.dart';
+import 'package:locket/design/components.dart' show SadafButton;
 import 'package:locket/core/theme.dart';
 import 'package:locket/features/account/auth_page.dart';
 import 'package:locket/features/account/auth_service.dart';
@@ -260,18 +261,21 @@ void main() {
   testWidgets('auth page: sign in, see account, sign out', (tester) async {
     final server = _FakeServer();
     final store = MemorySecureStore();
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(_app(AuthPage(service: _service(server, store))));
     await tester.pumpAndSettle();
     expect(find.text('حساب کاربری'), findsOneWidget);
     await tester.enterText(find.byType(TextField).first, _email);
     await tester.enterText(find.byType(TextField).last, _password);
-    await tester.tap(find.widgetWithText(FilledButton, 'ورود'));
+    await tester.tap(find.widgetWithText(SadafButton, 'ورود'));
     await tester.pumpAndSettle();
     expect(find.text('وارد حساب هستید'), findsOneWidget);
     expect(find.text(_email), findsOneWidget);
     await tester.tap(find.text('خروج از حساب'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(FilledButton, 'ورود'), findsOneWidget);
+    expect(find.widgetWithText(SadafButton, 'ورود'), findsOneWidget);
     expect(store.values, isEmpty);
   });
 
@@ -288,7 +292,7 @@ void main() {
     await tester.enterText(find.byType(TextField).at(0), _email);
     await tester.enterText(find.byType(TextField).at(1), _password);
     await tester.enterText(find.byType(TextField).at(2), 'TEST-CODE-1');
-    await tester.tap(find.widgetWithText(FilledButton, 'ساختن حساب'));
+    await tester.tap(find.widgetWithText(SadafButton, 'ساختن حساب'));
     await tester.pumpAndSettle();
     // The server was actually asked and rejected the invite.
     expect(server.calls, contains('/auth/v1/signup?'));

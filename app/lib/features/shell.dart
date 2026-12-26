@@ -16,8 +16,10 @@ import '../core/settings.dart';
 import '../core/settings_store.dart';
 import '../core/sample_state.dart';
 import '../core/secure_window.dart';
-import '../ui/components.dart';
-import '../ui/motion.dart';
+import '../design/motion.dart';
+import '../design/nav.dart';
+import '../design/surfaces.dart';
+import '../design/toast.dart';
 import 'account/auth_service.dart';
 import 'account/sync_engine.dart';
 import 'account/sync_key_service.dart';
@@ -29,7 +31,7 @@ import 'more.dart';
 import 'notebook/notebook_page.dart';
 import 'onboarding/permissions.dart';
 import 'notebook/notes.dart';
-import 'sample_pages.dart' show SearchPage;
+import 'search_page.dart';
 import 'notebook/obligations.dart';
 import 'notebook/reminders.dart';
 import 'notebook/transaction_linking.dart';
@@ -90,9 +92,14 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
       }
     });
     autoLockSetting.addListener(_autoLockChanged);
-    if (smsTrackingSetting.value) {
-      unawaited(MethodChannelPermissions().setPersistentNotification(true));
-    }
+    // R-079/G05: the persistent shade-only notification follows
+    // the SMS-tracking toggle exactly; sync both ways on entry
+    // so a stale notification never outlives tracking being off.
+    unawaited(
+      MethodChannelPermissions().setPersistentNotification(
+        smsTrackingSetting.value,
+      ),
+    );
     final database = widget.database;
     if (database != null) {
       _refreshBadges(database);
@@ -260,7 +267,7 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
     // stayed under the PIN page and system back returned to it
     // with its in-memory data, no PIN asked.
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute<void>(
+      SadafPageRoute<void>(
         builder: (_) => PinLockPage(lockService: widget.lockService),
       ),
       (route) => false,
@@ -284,7 +291,7 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
     final focusContext = FocusManager.instance.primaryFocus?.context;
     var focusInNav = false;
     focusContext?.visitAncestorElements((element) {
-      if (element.widget is LocketTabBar || element.widget is LocketSideNav) {
+      if (element.widget is SadafTabBar || element.widget is SadafSideRail) {
         focusInNav = true;
         return false;
       }
@@ -319,20 +326,16 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
     MorePage(
       lockService: widget.lockService,
       onLock: _lockNow,
+      onGoToTab: _selectTab,
       database: widget.database,
     ),
   ];
 
-  static const _items = [
-    LocketTabItem(Icons.home_outlined, Icons.home, 'خانه'),
-    LocketTabItem(
-      Icons.account_balance_wallet_outlined,
-      Icons.account_balance_wallet,
-      'حساب‌ها',
-    ),
-    LocketTabItem(Icons.note_alt_outlined, Icons.note_alt, 'دفترچه'),
-    LocketTabItem(Icons.lock_outline, Icons.lock, 'گاوصندوق'),
-    LocketTabItem(Icons.more_horiz, Icons.more_horiz, 'بیشتر'),
+  // Navigation registry (Stage 3, EXTENDING.md): Home + the
+  // pinned modules + More, never more than five on the bar.
+  static final _items = [
+    for (final m in sadafBarModules())
+      SadafTabItem(m.icon, m.selectedIcon, m.title),
   ];
 
   bool _onKey(KeyEvent event) {
@@ -390,7 +393,7 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
 
   void _openSearch() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      SadafPageRoute<void>(
         builder: (_) => SearchPage(database: widget.database),
       ),
     );
@@ -406,7 +409,7 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
     final entry = await service.create();
     if (!mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      SadafPageRoute<void>(
         builder: (_) => NoteEditorPage(service: service, entry: entry),
       ),
     );
@@ -451,15 +454,7 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
             return;
           }
           _lastExitBack = now;
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              const SnackBar(
-                content: Text('برای خروج دوباره برگشت را بزنید'),
-                duration: Duration(seconds: 2),
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
+          showSadafToast(context, message: 'برای خروج دوباره برگشت را بزنید');
         },
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -475,14 +470,17 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
                       index: _tab,
                       children: [
                         for (var i = 0; i < _pages.length; i++)
+                          // Tab change is fade-through only
+                          // (MOTION.md everyday motion): one page
+                          // on screen, no ghosting, no slide.
                           AnimatedOpacity(
                             key: ValueKey('tab$i-$_appliedRevision'),
                             opacity: i == _tab ? 1 : 0,
-                            duration: motionDuration(
+                            duration: sadafDuration(
                               context,
-                              const Duration(milliseconds: 300),
+                              SadafEveryday.tabFade,
                             ),
-                            curve: LocketMotion.spring,
+                            curve: Curves.easeOut,
                             // Each tab owns its scroll position:
                             // the shared primary controller made
                             // the desktop Scrollbar see five
@@ -497,38 +495,18 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
                             // including live TOTP codes in the
                             // hidden Vault -- and can activate
                             // hidden controls.
-                            // Step 10.2b: the incoming tab settles
-                            // from 98.5% with a small rise, iOS-style.
-                            child: AnimatedScale(
-                              scale: i == _tab ? 1 : 0.985,
-                              duration: motionDuration(
-                                context,
-                                const Duration(milliseconds: 380),
-                              ),
-                              curve: LocketMotion.spring,
-                              child: AnimatedSlide(
-                                offset: i == _tab
-                                    ? Offset.zero
-                                    : const Offset(0, 0.012),
-                                duration: motionDuration(
-                                  context,
-                                  const Duration(milliseconds: 380),
-                                ),
-                                curve: LocketMotion.spring,
-                                child: TickerMode(
-                                  enabled: i == _tab,
-                                  child: ExcludeSemantics(
-                                    excluding: i != _tab,
-                                    child: ExcludeFocus(
-                                      excluding: i != _tab,
-                                      child: IgnorePointer(
-                                        ignoring: i != _tab,
-                                        child: PrimaryScrollController.none(
-                                          child: _visitedTabs.contains(i)
-                                              ? _pages[i]
-                                              : const SizedBox.shrink(),
-                                        ),
-                                      ),
+                            child: TickerMode(
+                              enabled: i == _tab,
+                              child: ExcludeSemantics(
+                                excluding: i != _tab,
+                                child: ExcludeFocus(
+                                  excluding: i != _tab,
+                                  child: IgnorePointer(
+                                    ignoring: i != _tab,
+                                    child: PrimaryScrollController.none(
+                                      child: _visitedTabs.contains(i)
+                                          ? _pages[i]
+                                          : const SizedBox.shrink(),
                                     ),
                                   ),
                                 ),
@@ -553,11 +531,10 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
                       valueListenable: pendingSmsSenders,
                       builder: (_, _, _) => ValueListenableBuilder<int>(
                         valueListenable: dueReminders,
-                        builder: (_, _, _) => LocketSideNav(
+                        builder: (_, _, _) => SadafSideRail(
                           items: _items,
                           selectedIndex: _tab,
                           onSelected: _selectTab,
-                          expanded: width >= 1024,
                           badges: [
                             0,
                             pendingSmsSenders.value + openDiscrepancies.value,
@@ -579,7 +556,7 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
                       valueListenable: pendingSmsSenders,
                       builder: (_, _, _) => ValueListenableBuilder<int>(
                         valueListenable: dueReminders,
-                        builder: (_, _, _) => LocketTabBar(
+                        builder: (_, _, _) => SadafTabBar(
                           selectedIndex: _tab,
                           onSelected: _selectTab,
                           items: _items,

@@ -38,14 +38,14 @@ void main() {
     await unlock(tester, const Size(1280, 800));
     await tester.tap(find.text('بیشتر').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('تنظیمات').first);
+    await tester.tap(find.text('امنیت و قفل').first);
     await tester.pumpAndSettle();
-    expect(find.text('همه تنظیمات برنامه'), findsWidgets);
+    expect(find.text('قفل خودکار'), findsWidgets);
     await ctrl(tester, LogicalKeyboardKey.digit2);
-    expect(find.text('همه تنظیمات برنامه'), findsNothing);
+    expect(find.text('قفل خودکار'), findsNothing);
     await tester.tap(find.text('بیشتر').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('تنظیمات').first);
+    await tester.tap(find.text('امنیت و قفل').first);
     await tester.pumpAndSettle();
     await ctrl(tester, LogicalKeyboardKey.keyL);
     expect(find.text('رمز ورود را وارد کنید'), findsOneWidget);
@@ -66,11 +66,13 @@ void main() {
     expect(find.text('رمز ورود را وارد کنید'), findsOneWidget);
   });
 
-  testWidgets('notebook new-note opens the real editor and saves', (tester) async {
+  testWidgets('notebook new-note opens the real editor and saves', (
+    tester,
+  ) async {
     await unlock(tester, const Size(1280, 800));
     await ctrl(tester, LogicalKeyboardKey.digit3);
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.add).last);
+    await tester.tap(find.bySemanticsLabel('یادداشت جدید'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('یادداشت جدید').last);
     await tester.pumpAndSettle();
@@ -78,7 +80,7 @@ void main() {
     expect(find.byType(TextField), findsWidgets);
     await tester.enterText(find.byType(TextField).first, 'یادداشت آزمایشی');
     await tester.pump(const Duration(milliseconds: 600));
-    await tester.tap(find.byIcon(Icons.arrow_back).first);
+    await tester.tap(find.bySemanticsLabel('بازگشت'));
     await tester.pumpAndSettle();
     await ctrl(tester, LogicalKeyboardKey.digit3);
     expect(find.text('یادداشت آزمایشی'), findsWidgets);

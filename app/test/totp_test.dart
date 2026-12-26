@@ -304,11 +304,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       // RFC vector at t=59s, 6 digits: 287082.
-      expect(find.text('287 082'), findsWidgets);
+      expect(find.bySemanticsLabel(RegExp('۲ ۸ ۷ ۰ ۸ ۲')), findsWidgets);
       expect(find.textContaining(_rfcSecretBase32), findsNothing);
-      await tester.ensureVisible(find.byTooltip('کپی کد یک‌بارمصرف سرویس آزمایشی'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('کپی کد یک‌بارمصرف سرویس آزمایشی'));
+      await tester.tap(find.text('سرویس آزمایشی').first);
       await tester.pump();
       expect(copied, '287082');
       clipboard.cancelPendingClear();
@@ -335,7 +333,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('287 082'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('۲ ۸ ۷ ۰ ۸ ۲')), findsOneWidget);
       expect(find.textContaining('ساعت دستگاه'), findsOneWidget);
       expect(find.textContaining(_rfcSecretBase32), findsNothing);
     });
@@ -365,7 +363,9 @@ void main() {
       );
       await tester.tap(find.text('خواندن پیوند'));
       await tester.pumpAndSettle();
-      expect(find.text('287 082'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('۲ ۸ ۷ ۰ ۸ ۲')), findsOneWidget);
+      await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('ذخیره'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('ذخیره'));

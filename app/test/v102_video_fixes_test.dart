@@ -3,9 +3,11 @@ import 'lock_test_support.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:locket/core/jalali.dart';
 import 'package:locket/features/accounting/notifications_page.dart';
+import 'package:locket/features/accounting/transactions_page.dart';
+import 'package:locket/core/db/database.dart';
 import 'package:locket/core/settings.dart';
-import 'package:locket/features/sample_pages.dart';
-import 'package:locket/ui/components.dart';
+import 'package:locket/core/money.dart' show toPersianDigits;
+import 'package:locket/design/figure.dart' show SadafDigitRoll;
 import 'package:material_ui/material_ui.dart';
 
 Future<void> unlock(WidgetTester t) async {
@@ -44,15 +46,18 @@ void main() {
     expect(find.textContaining('اعلانی نیست'), findsOneWidget);
   });
 
-  testWidgets('transactions filter and search work', (t) async {
+  testWidgets('transactions page is real data, never sample', (t) async {
+    // Sample TransactionsView deleted Stage 10 (M09); the real
+    // page with no database shows its honest empty state.
     await t.pumpWidget(
-      const MaterialApp(locale: Locale('fa', 'IR'), home: TransactionsView()),
+      MaterialApp(
+        locale: const Locale('fa', 'IR'),
+        home: TransactionsPage(database: LocketDatabase.memory()),
+      ),
     );
-    expect(find.text('واریز حقوق'), findsOneWidget);
-    await t.tap(find.text('بدون دسته').first);
     await t.pumpAndSettle();
-    expect(find.text('اسنپ‌فود'), findsOneWidget);
-    expect(find.text('واریز حقوق'), findsNothing);
+    expect(find.textContaining('داده نمونه'), findsNothing);
+    expect(find.text('اسنپ‌فود'), findsNothing);
   });
 
   testWidgets('accounts: Latin card digits, working card buttons, '
@@ -61,32 +66,53 @@ void main() {
     await unlock(t);
     await t.tap(find.text('حساب‌ها').last);
     await t.pumpAndSettle();
-    // Only the masked tail is stored (R-047): Latin digits, no full number.
-    expect(find.textContaining('•••• •••• •••• 0001'), findsOneWidget);
+    // Only the masked tail is stored (R-047), Persian digits in
+    // the Sadaf design, no full number anywhere.
+    expect(find.textContaining('•••• ۰۰۰۳'), findsOneWidget);
     // Eye button hides amounts.
-    await t.tap(find.byTooltip('پنهان کردن موجودی'));
+    await t.tap(find.bySemanticsLabel('پنهان کردن مبالغ'));
     await t.pumpAndSettle();
     expect(hideAmountsSetting.value, isTrue);
-    await t.tap(find.byTooltip('نمایش موجودی'));
+    await t.tap(find.bySemanticsLabel('نمایش مبالغ'));
     await t.pumpAndSettle();
     expect(hideAmountsSetting.value, isFalse);
-    // Settings button opens the sheet.
-    await t.tap(find.byTooltip('تنظیمات کارت'));
+    // Front card opens its account page; gear opens settings.
+    await t.tap(find.text('بانک ملی ایران'));
+    await t.pumpAndSettle();
+    await t.tap(find.bySemanticsLabel('تنظیمات کارت'));
     await t.pumpAndSettle();
     expect(find.text('اعلان تراکنش'), findsOneWidget);
-    await t.tap(find.text('مشاهده تراکنش‌ها'));
+    await t.tap(find.text('مشاهده تراکنش‌ها').last);
     await t.pumpAndSettle();
     // Transactions are the real recorded list in-page (step 5.6;
     // search/categories arrive in step 5.7).
     expect(find.byIcon(Icons.construction_outlined), findsNothing);
-    expect(find.text('واریز حقوق'), findsOneWidget);
+    expect(find.text('جست‌وجو در تراکنش‌ها'), findsOneWidget);
   });
 
   testWidgets('home header shows the current Jalali date', (t) async {
     await unlock(t);
     final now = DateTime.now();
-    expect(find.text(jalaliFromGregorian(now).header(now)), findsOneWidget);
-    // Amount unit is smaller than the number (TomanText).
-    expect(find.byType(TomanText), findsWidgets);
+    final jalali = jalaliFromGregorian(now);
+    const weekdays = [
+      'دوشنبه',
+      'سه‌شنبه',
+      'چهارشنبه',
+      'پنجشنبه',
+      'جمعه',
+      'شنبه',
+      'یکشنبه',
+    ];
+    // Sadaf header date: weekday, Jalali day and month (H02).
+    expect(
+      find.text(
+        '${weekdays[now.weekday - 1]} '
+        '${toPersianDigits('${jalali.day}')} ${jalali.monthName}',
+      ),
+      findsOneWidget,
+    );
+    // Hero figure rolls digits; unit sits beside it (H02).
+    expect(find.byType(SadafDigitRoll), findsOneWidget);
+    expect(find.text('تومان'), findsWidgets);
   });
 }

@@ -23,6 +23,9 @@ abstract final class SadafColor {
   static const warn = Color(0xFF7A4B00);
   static const warnSoft = Color(0x29BE7D00);
   static const on = Color(0xFFFFFFFF);
+  // Disabled text: #5F6879, 5.61:1 on white (WCAG AA).
+  static const disabled = Color(0xFF5F6879);
+  static const white = Color(0xFFFFFFFF);
   static const line = Color(0x1A3C4664);
   static const field = Color(0xB8FFFFFF);
   static const fieldLine = Color(0x381E2A5A);

@@ -1,3 +1,13 @@
+/// Monthly report (C14), Sadaf Phase 2 Stage 5 (R-092).
+///
+/// Month switcher, income/expense/net tiles, daily chart,
+/// category and account breakdowns, top merchants and the
+/// separately-counted items, per SCREENS.md C14. Also reachable
+/// as a page from Home. Totals are exact-Rial sums shown as
+/// integer Toman; hidden amounts are dots and the chart
+/// flattens so no shape leaks the money. Report logic untouched.
+library;
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -5,30 +15,41 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/db/database.dart';
 import '../../core/money.dart';
 import '../../core/settings.dart';
-import '../../core/theme.dart';
-import '../../ui/components.dart';
-import 'banks.dart';
+import '../../design/accounting_ui.dart';
+import '../../design/components.dart';
+import '../../design/states.dart';
+import '../../design/surfaces.dart';
+import '../../design/tokens.dart';
 import 'monthly_report.dart';
 
-/// Real monthly Jalali report (step 5.8, R-029/R-045), replacing
-/// the sample page. Totals are exact-Rial sums shown as integer
-/// Toman; the eye hides every amount; internal transfers and
-/// system adjustments are shown separately, never inside
-/// income/expense.
-class MonthlyReportPage extends StatefulWidget {
+class MonthlyReportPage extends StatelessWidget {
   const MonthlyReportPage({super.key, this.database, this.initialMonth});
 
-  /// Encrypted database opened at unlock; null in sample tests.
   final LocketDatabase? database;
-
-  /// Month to open on; defaults to the current Jalali month.
   final ReportMonth? initialMonth;
 
   @override
-  State<MonthlyReportPage> createState() => _MonthlyReportPageState();
+  Widget build(BuildContext context) => SadafPage(
+    title: 'گزارش ماهانه',
+    caption: 'بر اساس ماه شمسی و ساعت تهران',
+    children: [
+      MonthlyReportView(database: database, initialMonth: initialMonth),
+    ],
+  );
 }
 
-class _MonthlyReportPageState extends State<MonthlyReportPage> {
+/// Embeddable report used by the Accounts «گزارش» segment.
+class MonthlyReportView extends StatefulWidget {
+  const MonthlyReportView({super.key, this.database, this.initialMonth});
+
+  final LocketDatabase? database;
+  final ReportMonth? initialMonth;
+
+  @override
+  State<MonthlyReportView> createState() => _MonthlyReportViewState();
+}
+
+class _MonthlyReportViewState extends State<MonthlyReportView> {
   late ReportMonth _month;
   MonthlyReport? _report;
 
@@ -59,315 +80,216 @@ class _MonthlyReportPageState extends State<MonthlyReportPage> {
   @override
   Widget build(BuildContext context) {
     final report = _report;
-    final isCurrent = !_month.isAfter(ReportMonth.current());
-    final canNext = _month != ReportMonth.current() && isCurrent;
-    return LocketWideCap(
-      child: Scaffold(
-        appBar: AppBar(
-          toolbarHeight: (56 * MediaQuery.textScalerOf(context).scale(1)).clamp(
-            56,
-            112,
-          ),
-          title: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('گزارش ماهانه'),
-              Text(
-                'بر اساس ماه شمسی و ساعت تهران',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: LocketColors.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-        body: ValueListenableBuilder<bool>(
-          valueListenable: hideAmountsSetting,
-          builder: (context, hidden, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(
-              LocketSpace.x4,
-              LocketSpace.x4,
-              LocketSpace.x4,
-              96,
+    final canNext =
+        _month != ReportMonth.current() &&
+        !_month.isAfter(ReportMonth.current());
+    return ValueListenableBuilder<bool>(
+      valueListenable: hideAmountsSetting,
+      builder: (context, hidden, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _monthPicker(canNext: canNext),
+          const SizedBox(height: SadafSpace.s1),
+          Center(
+            child: Text(
+              'بر اساس ماه شمسی و ساعت تهران',
+              style: sadafText(SadafType.cap, FontWeight.w500, SadafColor.ink2),
             ),
-            children: [
-              _monthPicker(canNext: canNext),
-              const SizedBox(height: LocketSpace.x4),
-              if (widget.database == null)
-                const LocketEmptyState(
-                  icon: Icons.bar_chart_outlined,
-                  message: 'برای دیدن گزارش، اول قفل برنامه را باز کنید.',
-                )
-              else if (report == null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 64),
-                  child: Center(
-                    child: Semantics(
-                      label: 'در حال بارگذاری',
-                      child: CircularProgressIndicator(),
-                    ),
-                  ),
-                )
-              else if (report.isEmpty)
-                LocketEmptyState(
-                  icon: Icons.bar_chart_outlined,
-                  message:
-                      'در ${_month.label} تراکنشی ثبت نشده است. '
-                      'با تأیید فرستنده‌های بانکی، گزارش این ماه '
-                      'اینجا ساخته می‌شود.',
-                )
-              else
-                ..._sections(report, hidden),
-            ],
           ),
-        ),
+          const SizedBox(height: SadafSpace.s4),
+          if (widget.database == null)
+            const SadafEmptyState(
+              icon: Icons.lock_outline,
+              message: 'برای دیدن گزارش، اول قفل برنامه را باز کنید.',
+            )
+          else if (report == null)
+            const SadafSkeleton(bars: 4, barHeight: 92)
+          else if (report.isEmpty)
+            SadafEmptyState(
+              icon: Icons.bar_chart_outlined,
+              message:
+                  'در ${_month.label} تراکنشی ثبت نشده است. '
+                  'با تأیید فرستنده‌های بانکی، گزارش این ماه '
+                  'اینجا ساخته می‌شود.',
+            )
+          else
+            ..._sections(report, hidden),
+        ],
       ),
     );
   }
 
-  Widget _monthPicker({required bool canNext}) => LocketCard(
-    padding: const EdgeInsets.symmetric(
-      horizontal: LocketSpace.x2,
-      vertical: 4,
-    ),
-    child: Row(
-      children: [
-        // RTL: the previous month sits on the right.
-        IconButton(
-          tooltip: 'ماه قبل',
-          onPressed: () => _move(_month.previous),
-          icon: const Icon(Icons.chevron_left),
+  Widget _monthPicker({required bool canNext}) => Row(
+    children: [
+      SadafIconButton(
+        key: const ValueKey('report-prev-month'),
+        icon: Icons.chevron_left,
+        label: 'ماه قبل',
+        glass: true,
+        onTap: () => _move(_month.previous),
+      ),
+      Expanded(
+        child: Text(
+          _month.label,
+          textAlign: TextAlign.center,
+          style: sadafText(SadafType.title, FontWeight.w800),
         ),
-        Expanded(
-          child: Text(
-            _month.label,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-          ),
-        ),
-        IconButton(
-          tooltip: 'ماه بعد',
-          onPressed: canNext ? () => _move(_month.next) : null,
-          icon: const Icon(Icons.chevron_right),
-        ),
-      ],
-    ),
+      ),
+      SadafIconButton(
+        key: const ValueKey('report-next-month'),
+        icon: Icons.chevron_right,
+        label: 'ماه بعد',
+        glass: true,
+        onTap: canNext ? () => _move(_month.next) : null,
+      ),
+    ],
   );
 
   List<Widget> _sections(MonthlyReport report, bool hidden) => [
-    _summaryCard(report, hidden),
-    const SizedBox(height: LocketSpace.x5),
-    _sectionTitle('روند روزانه'),
+    SadafFlowTiles(
+      hidden: hidden,
+      tiles: [
+        ('درآمد', formatToman(report.incomeRial)),
+        ('هزینه', formatToman(report.expenseRial)),
+        ('مانده ماه', formatToman(report.netRial, showPlus: true)),
+      ],
+    ),
+    const SizedBox(height: SadafSpace.s2),
+    Text(
+      '${faNum(report.transactionCount)} تراکنش در این ماه',
+      style: sadafText(SadafType.cap, FontWeight.w500, SadafColor.ink2),
+    ),
+    if (_changeTags(report).isNotEmpty) ...[
+      const SizedBox(height: SadafSpace.s2),
+      Wrap(
+        spacing: SadafSpace.s2,
+        runSpacing: SadafSpace.s2,
+        children: _changeTags(report),
+      ),
+    ],
+    const SadafSectionTitle('روند روزانه'),
     _dailyCard(report, hidden),
     if (report.expenseCategories.isNotEmpty) ...[
-      const SizedBox(height: LocketSpace.x5),
-      _sectionTitle('هزینه‌ها به تفکیک دسته'),
-      _categoryCard(report.expenseCategories, hidden, LocketColors.accent),
+      const SadafSectionTitle('هزینه‌ها به تفکیک دسته'),
+      _categoryCard(report.expenseCategories, hidden, SadafColor.accent),
     ],
     if (report.incomeCategories.isNotEmpty) ...[
-      const SizedBox(height: LocketSpace.x5),
-      _sectionTitle('درآمدها به تفکیک دسته'),
-      _categoryCard(report.incomeCategories, hidden, LocketColors.positive),
+      const SadafSectionTitle('درآمدها به تفکیک دسته'),
+      _categoryCard(report.incomeCategories, hidden, SadafColor.pos),
     ],
     if (report.accounts.isNotEmpty) ...[
-      const SizedBox(height: LocketSpace.x5),
-      _sectionTitle('به تفکیک حساب'),
-      _accountsCard(report, hidden),
+      const SadafSectionTitle('به تفکیک حساب'),
+      SadafList(
+        children: [
+          for (final slice in report.accounts)
+            SadafRow(
+              title: slice.title,
+              caption: slice.account.accountTail == null
+                  ? 'حساب بانکی'
+                  : 'حساب •••• ${toPersianDigits(slice.account.accountTail!)}'
+                        '\nدرآمد ${hidden ? '••••••' : formatToman(slice.incomeRial)}، '
+                        'هزینه ${hidden ? '••••••' : formatToman(slice.expenseRial)}',
+              icon: Icons.account_balance_outlined,
+              trailing: SadafAmount(
+                rial: slice.netRial,
+                hidden: hidden,
+                showPlus: true,
+              ),
+            ),
+        ],
+      ),
     ],
     if (report.topMerchants.isNotEmpty) ...[
-      const SizedBox(height: LocketSpace.x5),
-      _sectionTitle('فروشنده‌های پرخرج'),
-      _merchantsCard(report, hidden),
+      const SadafSectionTitle('فروشنده‌های پرخرج'),
+      SadafList(
+        children: [
+          for (final merchant in report.topMerchants)
+            SadafRow(
+              title: merchant.name,
+              caption: '${faNum(merchant.count)} خرید',
+              icon: Icons.storefront_outlined,
+              trailing: SadafAmount(rial: merchant.amountRial, hidden: hidden),
+            ),
+        ],
+      ),
     ],
-    const SizedBox(height: LocketSpace.x5),
-    _separateCard(report, hidden),
-    const SizedBox(height: LocketSpace.x4),
-    const Text(
+    const SadafSectionTitle('جداگانه حساب شده‌اند'),
+    SadafList(
+      children: [
+        SadafRow(
+          title: 'کارمزدها',
+          caption: 'داخل هزینه ماه آمده‌اند',
+          trailing: SadafAmount(rial: report.feesRial, hidden: hidden),
+        ),
+        SadafRow(
+          title: 'انتقال داخلی',
+          caption: report.internalTransferCount == 0
+              ? 'بدون انتقال بین حساب‌های خودتان'
+              : '${faNum(report.internalTransferCount)} جابه‌جایی بین حساب‌های خودتان',
+          trailing: SadafAmount(
+            rial: report.internalTransferRial,
+            hidden: hidden,
+          ),
+        ),
+        SadafRow(
+          title: 'اصلاح موجودی',
+          caption: report.adjustmentCount == 0
+              ? 'بدون اصلاح سیستمی'
+              : '${faNum(report.adjustmentCount)} اصلاح با تأیید شما',
+          trailing: SadafAmount(
+            rial: report.adjustmentNetRial,
+            hidden: hidden,
+            showPlus: true,
+          ),
+        ),
+      ],
+    ),
+    const SizedBox(height: SadafSpace.s4),
+    Text(
       'جمع‌ها از مبلغ دقیق ریالی پیامک‌ها حساب می‌شوند و فقط '
       'برای نمایش به تومان تبدیل می‌شوند؛ برای همین ممکن است '
       'با جمع ردیف‌های نمایشی چند تومان اختلاف داشته باشند.',
-      style: TextStyle(fontSize: 12, color: LocketColors.textSecondary),
+      style: sadafText(SadafType.cap, FontWeight.w400, SadafColor.ink2),
     ),
   ];
 
-  Widget _sectionTitle(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: LocketSpace.x2, right: 4),
-    child: Text(
-      text,
-      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+  List<Widget> _changeTags(MonthlyReport report) {
+    Widget? tag(String label, double? percent, {required bool goodWhenUp}) {
+      if (percent == null) return null;
+      final up = percent >= 0;
+      return SadafTag(
+        label:
+            '$label ${up ? 'افزایش' : 'کاهش'} '
+            '${faNum(percent.abs().round())}٪ نسبت به ماه قبل',
+        tone: up == goodWhenUp ? SadafTone.pos : SadafTone.neg,
+      );
+    }
+
+    return [
+      ?tag('درآمد', report.incomeChangePercent, goodWhenUp: true),
+      ?tag('هزینه', report.expenseChangePercent, goodWhenUp: false),
+    ];
+  }
+
+  Widget _dailyCard(MonthlyReport report, bool hidden) => Container(
+    padding: const EdgeInsets.all(SadafSpace.s4),
+    decoration: BoxDecoration(
+      color: SadafColor.surface,
+      borderRadius: BorderRadius.circular(SadafRadius.lg),
+      border: Border.all(color: SadafColor.edge),
+      boxShadow: const [SadafShadow.surface],
     ),
-  );
-
-  Widget _summaryCard(MonthlyReport report, bool hidden) {
-    final maxAmount = math.max(report.incomeRial, report.expenseRial);
-    double fraction(int rial) =>
-        maxAmount == 0 ? 0 : (rial / maxAmount).clamp(0.02, 1);
-    return LocketCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _totalBar(
-            'درآمد',
-            report.incomeRial,
-            LocketColors.positive,
-            fraction(report.incomeRial),
-            hidden,
-            report.incomeChangePercent,
-            goodWhenUp: true,
-          ),
-          const SizedBox(height: LocketSpace.x4),
-          _totalBar(
-            'هزینه',
-            -report.expenseRial,
-            LocketColors.accent,
-            fraction(report.expenseRial),
-            hidden,
-            report.expenseChangePercent,
-            goodWhenUp: false,
-          ),
-          const Divider(height: LocketSpace.x6),
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'مانده ماه',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-              TomanText(
-                report.netRial,
-                hidden: hidden,
-                showPlus: true,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: report.netRial < 0
-                      ? LocketColors.danger
-                      : LocketColors.positive,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${toPersianDigits('${report.transactionCount}')} تراکنش در این ماه',
-            style: const TextStyle(
-              fontSize: 12,
-              color: LocketColors.textSecondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _totalBar(
-    String label,
-    int signedRial,
-    Color color,
-    double fraction,
-    bool hidden,
-    double? changePercent, {
-    required bool goodWhenUp,
-  }) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                if (changePercent != null) ...[
-                  const SizedBox(height: 4),
-                  _changeChip(changePercent, goodWhenUp: goodWhenUp),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: LocketSpace.x2),
-          Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: AlignmentDirectional.centerEnd,
-              child: TomanText(
-                signedRial,
-                hidden: hidden,
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ),
-          ),
-        ],
-      ),
-      const SizedBox(height: 6),
-      ExcludeSemantics(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(LocketRadius.full),
-          child: LinearProgressIndicator(
-            value: fraction,
-            minHeight: 10,
-            color: color,
-            backgroundColor: LocketColors.sunken,
-          ),
-        ),
-      ),
-    ],
-  );
-
-  Widget _changeChip(double percent, {required bool goodWhenUp}) {
-    final up = percent >= 0;
-    final good = up == goodWhenUp;
-    final rounded = percent.abs().round();
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: AlignmentDirectional.centerStart,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: good ? LocketColors.positiveSoft : LocketColors.dangerSoft,
-          borderRadius: BorderRadius.circular(LocketRadius.full),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              up ? Icons.arrow_upward : Icons.arrow_downward,
-              size: 12,
-              color: good ? LocketColors.positive : LocketColors.danger,
-            ),
-            const SizedBox(width: 2),
-            Text(
-              '${up ? 'افزایش' : 'کاهش'} '
-              '${toPersianDigits('$rounded')}٪ نسبت به ماه قبل',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: good ? LocketColors.positive : LocketColors.danger,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _dailyCard(MonthlyReport report, bool hidden) => LocketCard(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
-            _legendDot(LocketColors.positive, 'درآمد'),
-            const SizedBox(width: LocketSpace.x4),
-            _legendDot(LocketColors.accent, 'هزینه'),
+            _legendDot(SadafColor.pos, 'درآمد'),
+            const SizedBox(width: SadafSpace.s4),
+            _legendDot(SadafColor.accent, 'هزینه'),
           ],
         ),
-        const SizedBox(height: LocketSpace.x3),
+        const SizedBox(height: SadafSpace.s3),
         Semantics(
           label:
               'نمودار درآمد و هزینه روزانه ماه ${report.month.label}. '
@@ -381,24 +303,25 @@ class _MonthlyReportPageState extends State<MonthlyReportPage> {
             ),
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: SadafSpace.s1),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             // Day 1 is rightmost in RTL reading order.
-            Text(toPersianDigits('۱'), style: _axisStyle),
-            Text(toPersianDigits('۱۰'), style: _axisStyle),
-            Text(toPersianDigits('۲۰'), style: _axisStyle),
-            Text(toPersianDigits('${report.month.days}'), style: _axisStyle),
+            Text(faNum(1), style: _axisStyle),
+            Text(faNum(10), style: _axisStyle),
+            Text(faNum(20), style: _axisStyle),
+            Text(faNum(report.month.days), style: _axisStyle),
           ],
         ),
       ],
     ),
   );
 
-  static const _axisStyle = TextStyle(
-    fontSize: 11,
-    color: LocketColors.textSecondary,
+  static final _axisStyle = sadafText(
+    SadafType.cap,
+    FontWeight.w500,
+    SadafColor.ink2,
   );
 
   Widget _legendDot(Color color, String label) => Row(
@@ -410,55 +333,53 @@ class _MonthlyReportPageState extends State<MonthlyReportPage> {
         decoration: BoxDecoration(color: color, shape: BoxShape.circle),
       ),
       const SizedBox(width: 6),
-      Text(label, style: const TextStyle(fontSize: 12)),
+      Text(label, style: sadafText(SadafType.cap, FontWeight.w500)),
     ],
   );
 
   Widget _categoryCard(List<CategorySlice> slices, bool hidden, Color color) =>
-      LocketCard(
+      Container(
+        padding: const EdgeInsets.all(SadafSpace.s4),
+        decoration: BoxDecoration(
+          color: SadafColor.surface,
+          borderRadius: BorderRadius.circular(SadafRadius.lg),
+          border: Border.all(color: SadafColor.edge),
+          boxShadow: const [SadafShadow.surface],
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (var i = 0; i < slices.length; i++) ...[
-              if (i > 0) const SizedBox(height: LocketSpace.x4),
+              if (i > 0) const SizedBox(height: SadafSpace.s4),
               Row(
                 children: [
                   Expanded(
                     child: Text(
                       slices[i].name,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                      style: sadafText(SadafType.body, FontWeight.w700),
                     ),
                   ),
                   Text(
-                    '${toPersianDigits('${(slices[i].share * 100).round()}')}٪',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: LocketColors.textSecondary,
+                    '${faNum((slices[i].share * 100).round())}٪',
+                    style: sadafText(
+                      SadafType.cap,
+                      FontWeight.w500,
+                      SadafColor.ink2,
                     ),
                   ),
-                  const SizedBox(width: LocketSpace.x2),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TomanText(
-                        slices[i].amountRial,
-                        hidden: hidden,
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ),
+                  const SizedBox(width: SadafSpace.s2),
+                  SadafAmount(rial: slices[i].amountRial, hidden: hidden),
                 ],
               ),
               const SizedBox(height: 6),
               ExcludeSemantics(
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(LocketRadius.full),
+                  borderRadius: BorderRadius.circular(SadafRadius.pill),
                   child: LinearProgressIndicator(
                     value: slices[i].share.clamp(0.02, 1),
                     minHeight: 8,
                     color: color,
-                    backgroundColor: LocketColors.sunken,
+                    backgroundColor: SadafColor.track,
                   ),
                 ),
               ),
@@ -466,185 +387,10 @@ class _MonthlyReportPageState extends State<MonthlyReportPage> {
           ],
         ),
       );
-
-  Widget _accountsCard(MonthlyReport report, bool hidden) => LocketCard(
-    padding: EdgeInsets.zero,
-    child: Column(
-      children: [
-        for (var i = 0; i < report.accounts.length; i++) ...[
-          if (i > 0) const Divider(height: 1, indent: 68),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: LocketSpace.x4,
-              vertical: LocketSpace.x3,
-            ),
-            child: Row(
-              children: [
-                BankLogoMark(report.accounts[i].bank, size: 40),
-                const SizedBox(width: LocketSpace.x3),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        report.accounts[i].title,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      Text(
-                        report.accounts[i].account.accountTail == null
-                            ? 'حساب بانکی'
-                            : 'حساب •••• ${report.accounts[i].account.accountTail}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: LocketColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        TomanText(
-                          report.accounts[i].netRial,
-                          hidden: hidden,
-                          showPlus: true,
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        Semantics(
-                          label: hidden ? 'درآمد و هزینه پنهان است' : null,
-                          child: ExcludeSemantics(
-                            excluding: hidden,
-                            child: Text(
-                              'درآمد ${hidden ? '••••••' : formatToman(report.accounts[i].incomeRial)}، '
-                              'هزینه ${hidden ? '••••••' : formatToman(report.accounts[i].expenseRial)}',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: LocketColors.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    ),
-  );
-
-  Widget _merchantsCard(MonthlyReport report, bool hidden) => LocketCard(
-    padding: EdgeInsets.zero,
-    child: Column(
-      children: [
-        for (var i = 0; i < report.topMerchants.length; i++) ...[
-          if (i > 0) const Divider(height: 1, indent: 56),
-          ListTile(
-            leading: const LocketIconChip(icon: Icons.storefront_outlined),
-            title: Text(report.topMerchants[i].name),
-            subtitle: Text(
-              '${toPersianDigits('${report.topMerchants[i].count}')} خرید',
-            ),
-            trailing: TomanText(
-              report.topMerchants[i].amountRial,
-              hidden: hidden,
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-          ),
-        ],
-      ],
-    ),
-  );
-
-  Widget _separateCard(MonthlyReport report, bool hidden) => LocketCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text(
-          'جداگانه حساب شده‌اند',
-          style: TextStyle(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'این‌ها جزو درآمد و هزینه ماه نیستند.',
-          style: TextStyle(fontSize: 12, color: LocketColors.textSecondary),
-        ),
-        const SizedBox(height: LocketSpace.x3),
-        _separateRow(
-          'کارمزدها',
-          report.feesRial,
-          hidden,
-          'داخل هزینه ماه آمده‌اند',
-        ),
-        _separateRow(
-          'انتقال داخلی',
-          report.internalTransferRial,
-          hidden,
-          report.internalTransferCount == 0
-              ? 'بدون انتقال بین حساب‌های خودتان'
-              : '${toPersianDigits('${report.internalTransferCount}')} جابه‌جایی بین حساب‌های خودتان',
-        ),
-        _separateRow(
-          'اصلاح موجودی',
-          report.adjustmentNetRial,
-          hidden,
-          report.adjustmentCount == 0
-              ? 'بدون اصلاح سیستمی'
-              : '${toPersianDigits('${report.adjustmentCount}')} اصلاح با تأیید شما',
-          signed: true,
-        ),
-      ],
-    ),
-  );
-
-  Widget _separateRow(
-    String label,
-    int rial,
-    bool hidden,
-    String subtitle, {
-    bool signed = false,
-  }) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 4),
-    child: Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
-              Text(
-                subtitle,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: LocketColors.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        ),
-        TomanText(
-          rial,
-          hidden: hidden,
-          showPlus: signed,
-          style: const TextStyle(fontWeight: FontWeight.w800),
-        ),
-      ],
-    ),
-  );
 }
 
-/// Daily income/expense bars, drawn in code. Day 1 is rightmost
-/// (RTL reading order); income and expense sit side by side per
-/// day. When amounts are hidden the bars flatten to a neutral
-/// baseline so no shape leaks the money.
+/// Daily income/expense bars. Day 1 is rightmost (RTL); hidden
+/// amounts flatten to a neutral baseline.
 class _DailyChartPainter extends CustomPainter {
   const _DailyChartPainter(this.daily, {required this.hidden});
 
@@ -653,7 +399,7 @@ class _DailyChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final baseline = Paint()..color = LocketColors.separator;
+    final baseline = Paint()..color = SadafColor.line;
     canvas.drawRect(Rect.fromLTWH(0, size.height - 1, size.width, 1), baseline);
     if (daily.isEmpty) return;
     var maxAmount = 0;
@@ -665,11 +411,10 @@ class _DailyChartPainter extends CustomPainter {
     }
     final slot = size.width / daily.length;
     final barWidth = math.max(1.5, slot * 0.32);
-    final incomePaint = Paint()..color = LocketColors.positive;
-    final expensePaint = Paint()..color = LocketColors.accent;
-    final flatPaint = Paint()..color = LocketColors.sunken;
+    final incomePaint = Paint()..color = SadafColor.pos;
+    final expensePaint = Paint()..color = SadafColor.accent;
+    final flatPaint = Paint()..color = SadafColor.track;
     for (var i = 0; i < daily.length; i++) {
-      // RTL: day 1 at the right edge.
       final slotRight = size.width - i * slot;
       void bar(int rial, double right, Paint paint) {
         final fraction = hidden || maxAmount == 0 ? 0.04 : rial / maxAmount;

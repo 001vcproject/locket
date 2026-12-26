@@ -328,13 +328,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('مغایرت موجودی بانک ملی'), findsOneWidget);
-      expect(find.text('تأیید اصلاح'), findsOneWidget);
-
-      await tester.tap(find.text('تأیید اصلاح'));
-      await tester.pumpAndSettle();
-      // Confirmation dialog: adjustment only after this tap.
       expect(find.text('تأیید اصلاح موجودی'), findsOneWidget);
-      await tester.tap(find.widgetWithText(TextButton, 'تأیید اصلاح'));
+
+      await tester.tap(find.text('تأیید اصلاح موجودی'));
+      await tester.pumpAndSettle();
+      // Confirmation sheet: adjustment only after this tap.
+      expect(find.text('تأیید اصلاح'), findsOneWidget);
+      await tester.tap(find.text('تأیید اصلاح'));
       await tester.pumpAndSettle();
       final row = await db.select(db.balanceDiscrepancies).getSingle();
       expect(row.status, 'adjusted');

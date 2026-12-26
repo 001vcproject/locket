@@ -1,13 +1,12 @@
 import 'lock_test_support.dart';
 
 import 'dart:io';
-import 'dart:ui' show Tristate;
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:locket/core/sample_state.dart';
 import 'package:locket/features/lock.dart' show pinDigitForKeyLabel;
-import 'package:locket/ui/components.dart' show LocketCard;
+import 'package:locket/design/surfaces.dart' show SadafGlassPanel;
 
 import 'package:material_ui/material_ui.dart'
     show Icons, ListView, MediaQuery, Offset, Size;
@@ -56,19 +55,18 @@ void main() {
     await tester.tap(find.text('یادآوری‌ها'));
     await tester.pumpAndSettle();
     // Real reminders page since step 6.2, no sample data.
-    expect(find.text('یادآوری جدید'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.arrow_back));
-    await tester.pumpAndSettle();
+    // Stage 6: reminders are a Notebook segment, no back.
+    expect(find.bySemanticsLabel('یادآوری جدید'), findsOneWidget);
 
     await tester.tap(find.text('گاوصندوق').last);
     await tester.pumpAndSettle();
-    // Main tab screens do not repeat the section name as a large
-    // title (R-051); only the tab label carries it (audit).
-    expect(find.text('گاوصندوق'), findsOneWidget);
+    // Sadaf V01 header carries the section title beside the
+    // tab label (prototype wins over R-051 for rebuilt tabs).
+    expect(find.text('گاوصندوق'), findsWidgets);
     // Real vault since step 7.1: empty state + add actions, no
     // sample items.
     expect(find.textContaining('هنوز چیزی در گاوصندوق نیست'), findsOneWidget);
-    expect(find.text('رمز جدید'), findsOneWidget);
+    expect(find.bySemanticsLabel('افزودن'), findsOneWidget);
     expect(find.text('رمز نمونه'), findsNothing);
   });
 
@@ -81,17 +79,17 @@ void main() {
     }
     await tester.pumpAndSettle();
     // Home profile header is not a dead control (audit).
-    await tester.tap(find.text('سلام، میلاد'));
+    await tester.tap(find.text('سلام'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 900));
     // Phase-9 audit: profile opens the real account page.
     expect(find.textContaining('حساب کاربری'), findsWidgets);
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.tap(find.byIcon(Icons.chevron_left));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('حساب‌ها').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('پنهان کردن مبالغ'));
+    await tester.tap(find.bySemanticsLabel('پنهان کردن مبالغ'));
     await tester.pumpAndSettle();
     expect(find.textContaining('••••••'), findsWidgets);
     await tester.tap(find.text('خانه').last);
@@ -100,9 +98,9 @@ void main() {
     await tester.pumpAndSettle();
     // Hidden amounts stay hidden after a tab round-trip.
     expect(find.textContaining('••••••'), findsWidgets);
-    expect(find.byTooltip('نمایش مبالغ'), findsOneWidget);
+    expect(find.bySemanticsLabel('نمایش مبالغ'), findsOneWidget);
     // Restore shared state for other tests.
-    await tester.tap(find.byTooltip('نمایش مبالغ'));
+    await tester.tap(find.bySemanticsLabel('نمایش مبالغ'));
     await tester.pumpAndSettle();
   });
 
@@ -118,12 +116,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('حساب‌ها').last);
     await tester.pumpAndSettle();
-    // No large repeated section title (R-051).
-    expect(find.text('حساب‌ها'), findsOneWidget);
-    await tester.tap(find.byTooltip('پنهان کردن مبالغ'));
+    // Sadaf header title plus the tab label.
+    expect(find.text('حساب‌ها'), findsNWidgets(2));
+    await tester.tap(find.bySemanticsLabel('پنهان کردن مبالغ'));
     await tester.pumpAndSettle();
     // Eye hides the card tail too (only the tail is stored, R-047).
-    expect(find.textContaining('0001'), findsNothing);
+    expect(find.textContaining('۰۰۰۳'), findsNothing);
     await tester.tap(find.text('خانه').last);
     await tester.pumpAndSettle();
     // Home total, summary and transactions must not leak amounts.
@@ -133,7 +131,7 @@ void main() {
     // Restore shared state for other tests.
     await tester.tap(find.text('حساب‌ها').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('نمایش مبالغ'));
+    await tester.tap(find.bySemanticsLabel('نمایش مبالغ'));
     await tester.pumpAndSettle();
   });
 
@@ -170,7 +168,7 @@ void main() {
     // 320dp/200%; scroll to it like a user would (R-064).
     await tester.drag(find.byType(ListView).first, const Offset(0, -300));
     await tester.pumpAndSettle();
-    final number = find.textContaining('0001');
+    final number = find.textContaining('۰۰۰۳');
     expect(number, findsOneWidget);
     // One scaled-down line, not a wrapped last group.
     expect(tester.getRect(number).height, lessThan(70));
@@ -195,7 +193,7 @@ void main() {
       await tester.sendKeyEvent(key);
     }
     await tester.pumpAndSettle();
-    expect(find.text('سلام، میلاد'), findsOneWidget);
+    expect(find.text('سلام'), findsOneWidget);
   });
 
   testWidgets('audit: system back from a tab returns Home', (tester) async {
@@ -210,7 +208,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('سلام، میلاد'), findsOneWidget);
+    expect(find.text('سلام'), findsOneWidget);
   });
 
   testWidgets('audit: wide window caps content at 720', (tester) async {
@@ -226,7 +224,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(
-      tester.getSize(find.byType(LocketCard).first).width,
+      tester.getSize(find.byType(SadafGlassPanel).first).width,
       lessThanOrEqualTo(720),
     );
   });
@@ -261,6 +259,9 @@ void main() {
     final handle = tester.ensureSemantics();
     pendingSmsSenders.value = 2;
     openDiscrepancies.value = 1;
+    dueReminders.value = 0;
+    dueObligations.value = 0;
+    linkSuggestions.value = 0;
     addTearDown(() {
       pendingSmsSenders.value = 0;
       openDiscrepancies.value = 0;
@@ -293,7 +294,7 @@ void main() {
       await tester.pump();
     }
     await tester.pumpAndSettle();
-    await tester.tap(find.text('سلام، میلاد'));
+    await tester.tap(find.text('سلام'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('حساب کاربری'), findsWidgets);
@@ -301,7 +302,7 @@ void main() {
     // nothing on pushed pages (audit).
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text('سلام، میلاد'), findsOneWidget);
+    expect(find.text('سلام'), findsOneWidget);
     expect(find.textContaining('حساب کاربری'), findsNothing);
   });
 
@@ -369,22 +370,24 @@ void main() {
     // After unlock (its drain refreshes the real counters).
     pendingSmsSenders.value = 2;
     openDiscrepancies.value = 1;
+    dueReminders.value = 0;
+    dueObligations.value = 0;
+    linkSuggestions.value = 0;
     await tester.pump();
     // The badge count belongs in the button label, not a bare «۳».
     // Real count: pending senders + open discrepancies (audit).
-    expect(find.byTooltip('اعلان‌ها، ۳ مورد نیازمند توجه'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('اعلان‌ها، ۳ مورد')), findsOneWidget);
     await tester.tap(find.text('حساب‌ها').last);
     await tester.pumpAndSettle();
-    final expanded = tester.getSemantics(find.text('بلوبانک'));
-    expect(
-      expanded.getSemanticsData().flagsCollection.isExpanded,
-      Tristate.isTrue,
-    );
-    final collapsed = tester.getSemantics(find.text('بانک ملت'));
-    expect(
-      collapsed.getSemanticsData().flagsCollection.isExpanded,
-      Tristate.isFalse,
-    );
+    // Sadaf wallet stack: all three bank cards are present and
+    // tapping the front card opens its account page.
+    expect(find.text('بلوبانک'), findsOneWidget);
+    expect(find.text('بانک ملت'), findsOneWidget);
+    await tester.tap(find.text('بانک ملی ایران'));
+    await tester.pumpAndSettle();
+    expect(find.text('مشاهده تراکنش‌ها'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('گاوصندوق').last);
     await tester.pumpAndSettle();
     // Real vault since step 7.1: no sample items and no copy
@@ -392,7 +395,7 @@ void main() {
     // secret semantics are covered in vault_test.
     expect(find.text('رمز نمونه'), findsNothing);
     expect(find.byTooltip('کپی رمز'), findsNothing);
-    expect(find.text('رمز جدید'), findsOneWidget);
+    expect(find.bySemanticsLabel('افزودن'), findsOneWidget);
     handle.dispose();
   });
 }

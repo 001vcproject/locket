@@ -4,9 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 // R-086: Locket must never block SMS delivery to the phone.
 void main() {
-  final manifest = File(
-    'android/app/src/main/AndroidManifest.xml',
-  ).readAsStringSync();
+  final manifest = File('android/app/src/main/AndroidManifest.xml')
+      .readAsStringSync();
   final receiver = File(
     'android/app/src/main/kotlin/ir/locket/locket/SmsInbox.kt',
   ).readAsStringSync();

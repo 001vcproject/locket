@@ -6,7 +6,6 @@ import 'package:locket/core/db/database.dart';
 import 'package:locket/core/theme.dart';
 import 'package:locket/features/notebook/notebook_page.dart';
 import 'package:locket/features/notebook/notes.dart';
-import 'package:locket/ui/motion.dart';
 import 'package:path/path.dart' as p;
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -236,7 +235,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('هنوز یادداشتی نداری'), findsOneWidget);
 
-    await tester.tap(find.text('یادداشت جدید'));
+    await tester.tap(find.bySemanticsLabel('یادداشت جدید'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('یادداشت جدید').last);
     await tester.pumpAndSettle();
@@ -249,7 +248,7 @@ void main() {
       'متن بدنه',
     );
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.pageBack();
+    await tester.tap(find.bySemanticsLabel('بازگشت'));
     await tester.pumpAndSettle();
     expect(find.text('یادداشت آزمایشی'), findsOneWidget);
     expect(find.text('متن بدنه'), findsOneWidget);
@@ -283,15 +282,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('یادداشت آزمایشی'), findsNothing);
 
+    await tester.ensureVisible(find.text('سطل'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('سطل'));
     await tester.pumpAndSettle();
     expect(find.text('یادداشت آزمایشی'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('بازگردانی'));
+    await tester.tap(find.text('بازگردانی').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('سطل خالی است'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('همه'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('همه'));
     await tester.pumpAndSettle();
     expect(find.text('یادداشت آزمایشی'), findsOneWidget);
@@ -304,7 +307,7 @@ void main() {
     await tester.pumpWidget(_app(NotebookPage(database: db)));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('یادداشت جدید'));
+    await tester.tap(find.bySemanticsLabel('یادداشت جدید'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('چک‌لیست جدید'));
     await tester.pumpAndSettle();
@@ -319,9 +322,9 @@ void main() {
       'شیر',
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(LocketAnimatedCheck));
+    await tester.tap(find.bySemanticsLabel('شیر'));
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.bySemanticsLabel('بازگشت'));
     await tester.pumpAndSettle();
 
     expect(find.text('خرید هفتگی'), findsOneWidget);
@@ -331,11 +334,11 @@ void main() {
   testWidgets('empty new note leaves no trace', (tester) async {
     await tester.pumpWidget(_app(NotebookPage(database: db)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('یادداشت جدید'));
+    await tester.tap(find.bySemanticsLabel('یادداشت جدید'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('یادداشت جدید').last);
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.bySemanticsLabel('بازگشت'));
     await tester.pumpAndSettle();
     expect(find.textContaining('هنوز یادداشتی نداری'), findsOneWidget);
     expect(await notes.list(), isEmpty);

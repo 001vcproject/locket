@@ -436,7 +436,7 @@ void main() {
       await tester.pumpWidget(_app(TransactionsView(database: db)));
       await tester.pumpAndSettle();
       expect(find.text('شرکت نمونه'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ChoiceChip, 'برداشت'));
+      await tester.tap(find.text('برداشت'));
       await tester.pumpAndSettle();
       expect(find.text('شرکت نمونه'), findsNothing);
       expect(find.text('اسنپ'), findsOneWidget);

@@ -424,12 +424,13 @@ void main() {
     expect(find.text('رایانه ویندوز'), findsOneWidget);
     expect(find.text('خروج از همه دستگاه‌ها'), findsOneWidget);
 
-    // Revoke the Windows device through its menu + confirmation.
-    await tester.tap(find.byType(PopupMenuButton<String>).last);
+    // Revoke the Windows device through its menu sheet +
+    // confirmation sheet (S12).
+    await tester.tap(find.text('رایانه ویندوز'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('حذف این دستگاه'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'حذف دستگاه'));
+    await tester.tap(find.text('حذف دستگاه'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('حذف‌شده'), findsOneWidget);

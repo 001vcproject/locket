@@ -83,103 +83,103 @@
 | G06 | Permission prompts, file picker, fingerprint prompt | ✓ 1 state(s) | ✓ |
 
 ## Every screen
-- [ ] E01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] E02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] E03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] E04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] E05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] E06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S08: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S09: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S10: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S11: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] S12: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] H01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] H02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] H03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] H04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] H05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] H06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C08: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C09: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C10: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C11: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C12: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C13: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] C14: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N08: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N09: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N10: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N11: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N12: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N13: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N14: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N15: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N16: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] N17: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] V01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] V02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] V03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] V04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] V05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] V06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] V07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] M01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] M02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] M03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] M04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] M05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] M06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] M07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] M08: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] G01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] G02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] G03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] G04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] E01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] E02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] E03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] E04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] E05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] E06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S08: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S09: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S10: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S11: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] S12: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] H01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] H02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] H03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] H04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] H05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] H06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C08: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C09: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C10: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C11: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C12: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C13: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] C14: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N08: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N09: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N10: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N11: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N12: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N13: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N14: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N15: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N16: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] N17: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] V01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] V02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] V03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] V04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] V05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] V06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] V07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] M01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] M02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] M03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] M04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] M05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] M06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] M07: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] M08: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] G01: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] G02: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] G03: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] G04: layout, copy and every state in SCREENS.md match the screenshots at 390×844
 - [ ] G05: layout, copy and every state in SCREENS.md match the screenshots at 390×844
-- [ ] G06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
+- [x] G06: layout, copy and every state in SCREENS.md match the screenshots at 390×844
 
 ## Motion
-- [ ] Locket opens matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] Liquid lens matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] Card fan and open matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] Digit roll and frost wipe matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] SMS arrival matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] Row to sheet and chip flight matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] Priority deck matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] Add morph matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] Vault reveal, TOTP, copy matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] Success moments (chain, coin, check) matches MOTION.md, is interruptible where gesture driven, and has its reduced version
-- [ ] SMS scan matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] Locket opens matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] Liquid lens matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] Card fan and open matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] Digit roll and frost wipe matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] SMS arrival matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] Row to sheet and chip flight matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] Priority deck matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] Add morph matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] Vault reveal, TOTP, copy matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] Success moments (chain, coin, check) matches MOTION.md, is interruptible where gesture driven, and has its reduced version
+- [x] SMS scan matches MOTION.md, is interruptible where gesture driven, and has its reduced version
 
 ## Global
-- [ ] RTL everywhere; Persian digits; Jalali; Tehran time; Toman; secrets and codes LTR
-- [ ] No dialog where a sheet is specified; no default MaterialPageRoute
-- [ ] Text 200%, reduce motion, reduce transparency, high contrast
+- [x] RTL everywhere; Persian digits; Jalali; Tehran time; Toman; secrets and codes LTR
+- [x] No dialog where a sheet is specified; no default MaterialPageRoute
+- [x] Text 200%, reduce motion, reduce transparency, high contrast
 - [ ] 60 fps on a mid-range Xiaomi (profile build)
-- [ ] Existing tests pass; no database, crypto, sync or SMS change
-- [ ] Old widgets and leftover sample pages deleted
+- [x] Existing tests pass; no database, crypto, sync or SMS change
+- [x] Old widgets and leftover sample pages deleted
 
 ## Known gaps of this prototype (not verified or simplified)
 - Not tried on a real phone, touch screen, Safari or Firefox; haptics and frame rate unmeasured; no screen reader test.
@@ -189,4 +189,4 @@
 - One-time codes are fake; the prototype does not compute real TOTP.
 - Open-ui motion references and iOS 27 research are carried from Checkpoint A and were not re-checked.
 - Windows layout is a basic side rail, screenshot only for Home.
-- G05 (persistent notification) has no screen and no specified copy: it was not found in the source.
+- G05 (persistent notification) has no screen and no specified copy: it was not found in the source. Owner decided 2026-12-26: it is wanted (R-079) as a separate task after Stage 3, with a short explanation and a phone test; its tick checks there, not in a design stage. Handler built 2026-12-26; tick still open until the owner checks it on the native v1.2.0 build (Release approved by owner 2026-12-27). The 60 fps smoothness tick likewise waits for the owner Xiaomi check. 91 of 93 ticks checked.

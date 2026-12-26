@@ -1,18 +1,25 @@
+/// Discrepancy review (C12-C13), Sadaf Phase 2 Stage 5
+/// (R-092). Facts card, confirm-adjustment sheet, reviewed /
+/// reject, undo per SCREENS.md. Nothing is fixed silently: the
+/// owner confirms the system-computed adjustment. Reconciliation
+/// logic is untouched; a successful adjustment plays the chain
+/// success moment (MOTION.md #10).
+library;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/database.dart';
+import '../../core/money.dart';
 import '../../core/settings.dart';
-import '../../core/theme.dart';
-import '../../ui/components.dart';
+import '../../design/accounting_ui.dart';
+import '../../design/components.dart';
+import '../../design/states.dart';
+import '../../design/surfaces.dart';
+import '../../design/toast.dart';
+import '../../design/tokens.dart';
 import 'reconciliation.dart';
-import 'sender_approval.dart';
+import 'sender_approval.dart' show bankDisplayName;
 
-/// Real discrepancy review screen (step 5.5, R-022/R-041),
-/// replacing the sample page. A discrepancy means the balance
-/// chain expected one balance and the bank SMS reported another
-/// (usually a missing SMS). Nothing is fixed silently: the owner
-/// confirms the system-computed adjustment, marks it reviewed,
-/// or rejects it -- and every decision can be undone.
 class DiscrepancyPage extends StatefulWidget {
   const DiscrepancyPage({super.key, this.database});
 
@@ -44,8 +51,9 @@ class _DiscrepancyPageState extends State<DiscrepancyPage> {
   }
 
   Future<void> _act(
-    Future<String> Function(ReconciliationService) action,
-  ) async {
+    Future<String> Function(ReconciliationService) action, {
+    bool chainSuccess = false,
+  }) async {
     final service = _service;
     if (service == null || _busy) return;
     setState(() => _busy = true);
@@ -53,9 +61,15 @@ class _DiscrepancyPageState extends State<DiscrepancyPage> {
       final message = await action(service);
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(message)));
+        if (chainSuccess) {
+          showSadafSuccess(
+            context,
+            label: message,
+            kind: SadafSuccessKind.chain,
+          );
+        } else {
+          showSadafToast(context, message: message);
+        }
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -63,26 +77,50 @@ class _DiscrepancyPageState extends State<DiscrepancyPage> {
   }
 
   Future<void> _confirmAdjustment(DiscrepancyReview review) async {
-    final diff = review.discrepancy.diffRial;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('تأیید اصلاح موجودی'),
-        content: Text(
-          'یک تراکنش اصلاحی به اندازه اختلاف ثبت می‌شود تا زنجیره '
-          'موجودی کامل شود. مبلغ را لاکت حساب کرده و شما چیزی وارد '
-          'نمی‌کنید. هر وقت بخواهید می‌توانید واگردانی کنید.',
+    final confirmed = await showSadafSheet<bool>(
+      context,
+      semanticLabel: 'تأیید اصلاح موجودی',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s4,
+          0,
+          SadafSpace.s4,
+          SadafSpace.s5,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('انصراف'),
+        child: Builder(
+          builder: (sheetContext) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'تأیید اصلاح موجودی',
+                style: sadafText(SadafType.title, FontWeight.w800),
+              ),
+              const SizedBox(height: SadafSpace.s3),
+              Text(
+                'یک تراکنش اصلاحی به اندازه اختلاف ثبت می‌شود تا '
+                'زنجیره موجودی کامل شود. مبلغ را لاکت حساب کرده و '
+                'شما چیزی وارد نمی‌کنید. هر وقت بخواهید '
+                'می‌توانید واگردانی کنید.',
+                style: sadafText(
+                  SadafType.body,
+                  FontWeight.w500,
+                  SadafColor.ink2,
+                ),
+              ),
+              const SizedBox(height: SadafSpace.s5),
+              SadafButton(
+                label: 'تأیید اصلاح',
+                onTap: () => Navigator.of(sheetContext).pop(true),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              SadafButton(
+                label: 'انصراف',
+                kind: SadafButtonKind.text,
+                onTap: () => Navigator.of(sheetContext).pop(false),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('تأیید اصلاح'),
-          ),
-        ],
+        ),
       ),
     );
     if (confirmed != true || !mounted) return;
@@ -91,10 +129,7 @@ class _DiscrepancyPageState extends State<DiscrepancyPage> {
       return done
           ? 'موجودی اصلاح شد'
           : 'اصلاح انجام نشد؛ مغایرت را دوباره بررسی کنید';
-    });
-    // diff is shown on the card itself; keep the dialog amount-free
-    // when amounts are hidden.
-    assert(diff != 0);
+    }, chainSuccess: true);
   }
 
   String _statusLabel(String status) => switch (status) {
@@ -108,73 +143,55 @@ class _DiscrepancyPageState extends State<DiscrepancyPage> {
   @override
   Widget build(BuildContext context) {
     final reviews = _reviews;
-    return LocketWideCap(
-      child: Scaffold(
-        appBar: AppBar(
-          toolbarHeight: (56 * MediaQuery.textScalerOf(context).scale(1)).clamp(
-            56,
-            112,
-          ),
-          title: const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('بازبینی مغایرت‌ها'),
-              Text(
-                'اصلاح موجودی فقط با تأیید شما',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: LocketColors.textSecondary,
-                ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: hideAmountsSetting,
+      builder: (context, hidden, _) => SadafPage(
+        title: 'بازبینی مغایرت‌ها',
+        caption: 'اصلاح موجودی فقط با تأیید شما',
+        children: [
+          if (widget.database == null)
+            const Padding(
+              padding: EdgeInsets.only(top: SadafSpace.s6),
+              child: SadafEmptyState(
+                icon: Icons.lock_outline,
+                message: 'برای دیدن مغایرت‌ها، اول قفل برنامه را باز کنید.',
               ),
+            )
+          else if (reviews == null)
+            const SadafSkeleton(bars: 3, barHeight: 92)
+          else if (reviews.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: SadafSpace.s6),
+              child: SadafEmptyState(
+                icon: Icons.verified_outlined,
+                message: 'مغایرتی برای بازبینی نیست. زنجیره موجودی کامل است.',
+              ),
+            )
+          else
+            for (final review in reviews) ...[
+              _card(review, hidden),
+              const SizedBox(height: SadafSpace.s4),
             ],
-          ),
-        ),
-        body: widget.database == null
-            ? const Center(
-                child: LocketEmptyState(
-                  icon: Icons.fact_check_outlined,
-                  message: 'برای دیدن مغایرت‌ها، اول قفل برنامه را باز کنید.',
-                ),
-              )
-            : reviews == null
-            ? Center(
-                child: Semantics(
-                  label: 'در حال بارگذاری',
-                  child: const CircularProgressIndicator(),
-                ),
-              )
-            : reviews.isEmpty
-            ? const Center(
-                child: LocketEmptyState(
-                  icon: Icons.verified_outlined,
-                  message: 'مغایرتی برای بازبینی نیست. زنجیره موجودی کامل است.',
-                ),
-              )
-            : ListView(
-                padding: const EdgeInsets.fromLTRB(
-                  LocketSpace.x4,
-                  LocketSpace.x4,
-                  LocketSpace.x4,
-                  96,
-                ),
-                children: [
-                  for (final review in reviews) ...[
-                    _card(review),
-                    const SizedBox(height: LocketSpace.x3),
-                  ],
-                ],
-              ),
+        ],
       ),
     );
   }
 
-  Widget _card(DiscrepancyReview review) {
+  Widget _card(DiscrepancyReview review, bool hidden) {
     final disc = review.discrepancy;
     final status = discrepancyStatusOf(disc.status);
     final bank = bankDisplayName(review.account.bank);
     final tail = review.account.accountTail;
-    final hidden = hideAmountsSetting.value;
-    return LocketCard(
+    String money(int rial) =>
+        hidden ? '•••••• تومان' : '${formatToman(rial)} تومان';
+    return Container(
+      padding: const EdgeInsets.all(SadafSpace.s4),
+      decoration: BoxDecoration(
+        color: SadafColor.surface,
+        borderRadius: BorderRadius.circular(SadafRadius.lg),
+        border: Border.all(color: SadafColor.edge),
+        boxShadow: const [SadafShadow.surface],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -182,50 +199,58 @@ class _DiscrepancyPageState extends State<DiscrepancyPage> {
             children: [
               Expanded(
                 child: Text(
-                  'مغایرت موجودی $bank${tail == null ? '' : ' ••••$tail'}',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  'مغایرت موجودی $bank'
+                  '${tail == null ? '' : ' ••••${toPersianDigits(tail)}'}',
+                  style: sadafText(SadafType.body, FontWeight.w800),
                 ),
               ),
-              Text(
-                _statusLabel(disc.status),
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: status == DiscrepancyStatus.open
-                      ? LocketColors.warning
-                      : LocketColors.textSecondary,
-                ),
-              ),
+              const Icon(Icons.warning_amber_outlined, color: SadafColor.warn),
             ],
           ),
-          const SizedBox(height: LocketSpace.x2),
+          const SizedBox(height: SadafSpace.s1),
           Text(
             disc.kind == DiscrepancyKind.duplicate.name
                 ? 'این تراکنش شبیه تراکنش قبلی است و شاید تکراری باشد.'
                 : 'احتمالاً یک پیامک بانکی نرسیده یا خوانده نشده است.',
-            style: const TextStyle(color: LocketColors.textSecondary),
+            style: sadafText(SadafType.sm, FontWeight.w500, SadafColor.ink2),
           ),
-          const SizedBox(height: LocketSpace.x3),
-          _amountRow('موجودی مورد انتظار', disc.expectedRial, hidden),
-          _amountRow('موجودی اعلام‌شده بانک', disc.actualRial, hidden),
-          _amountRow('اختلاف', disc.diffRial, hidden, emphasize: true),
-          const SizedBox(height: LocketSpace.x4),
-          if (status == DiscrepancyStatus.open) ...[
-            LocketButton(
-              label: 'تأیید اصلاح',
-              onPressed: _busy ? null : () => _confirmAdjustment(review),
+          const SizedBox(height: SadafSpace.s2),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: SadafTag(
+              label: _statusLabel(disc.status),
+              tone: status == DiscrepancyStatus.open
+                  ? SadafTone.warn
+                  : SadafTone.pos,
             ),
-            const SizedBox(height: LocketSpace.x2),
+          ),
+          const SizedBox(height: SadafSpace.s3),
+          SadafFactList(
+            facts: [
+              ('موجودی مورد انتظار', money(disc.expectedRial)),
+              ('موجودی اعلام‌شده بانک', money(disc.actualRial)),
+              (
+                'اختلاف',
+                hidden
+                    ? '•••••• تومان'
+                    : '${formatToman(disc.diffRial, showPlus: true)} تومان',
+              ),
+            ],
+          ),
+          const SizedBox(height: SadafSpace.s4),
+          if (status == DiscrepancyStatus.open) ...[
+            SadafButton(
+              label: 'تأیید اصلاح موجودی',
+              onTap: _busy ? null : () => _confirmAdjustment(review),
+            ),
+            const SizedBox(height: SadafSpace.s3),
             Row(
               children: [
                 Expanded(
-                  child: LocketButton(
+                  child: SadafButton(
                     label: 'بررسی شد',
-                    kind: LocketButtonKind.secondary,
-                    onPressed: _busy
+                    kind: SadafButtonKind.secondary,
+                    onTap: _busy
                         ? null
                         : () => _act((service) async {
                             await service.markReviewed(disc.id);
@@ -233,12 +258,12 @@ class _DiscrepancyPageState extends State<DiscrepancyPage> {
                           }),
                   ),
                 ),
-                const SizedBox(width: LocketSpace.x3),
+                const SizedBox(width: SadafSpace.s3),
                 Expanded(
-                  child: LocketButton(
+                  child: SadafButton(
                     label: 'رد اصلاح',
-                    kind: LocketButtonKind.secondary,
-                    onPressed: _busy
+                    kind: SadafButtonKind.secondary,
+                    onTap: _busy
                         ? null
                         : () => _act((service) async {
                             await service.rejectAdjustment(disc.id);
@@ -249,49 +274,16 @@ class _DiscrepancyPageState extends State<DiscrepancyPage> {
               ],
             ),
           ] else if (status != DiscrepancyStatus.resolved)
-            LocketButton(
+            SadafButton(
               label: 'واگردانی',
-              kind: LocketButtonKind.secondary,
-              onPressed: _busy
+              kind: SadafButtonKind.secondary,
+              onTap: _busy
                   ? null
                   : () => _act((service) async {
                       final done = await service.undo(disc.id);
                       return done ? 'واگردانی شد' : 'واگردانی انجام نشد';
                     }),
             ),
-        ],
-      ),
-    );
-  }
-
-  Widget _amountRow(
-    String label,
-    int rial,
-    bool hidden, {
-    bool emphasize = false,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                color: LocketColors.textSecondary,
-                fontWeight: emphasize ? FontWeight.w700 : FontWeight.w400,
-              ),
-            ),
-          ),
-          TomanText(
-            rial,
-            hidden: hidden,
-            showPlus: emphasize,
-            style: TextStyle(
-              fontSize: emphasize ? 18 : 15,
-              fontWeight: emphasize ? FontWeight.w800 : FontWeight.w600,
-            ),
-          ),
         ],
       ),
     );

@@ -1,17 +1,22 @@
-/// Import page (step 5.4, R-026): scans the last 3 months of the
-/// phone SMS inbox, shows live progress and the result counts.
-/// Approved senders become transactions; unknown senders are
-/// discovered for approval and create nothing until approved
-/// (R-010). Cancelling is safe: re-running merges duplicates.
+/// SMS import (C10), Sadaf Phase 2 Stage 5 (R-092).
+///
+/// Explanation, start, running scan (real count, percent, bar
+/// width 380ms, bank tags pop as found — MOTION.md #11), result
+/// counts. Import logic is untouched: approved senders become
+/// transactions, unknown senders wait for approval, raw SMS
+/// never persists or leaves the phone.
 library;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/database.dart';
-import '../../core/money.dart';
 import '../../core/settings.dart';
-import '../../core/theme.dart';
-import '../../ui/components.dart';
+import '../../design/accounting_ui.dart';
+import '../../design/components.dart';
+import '../../design/motion.dart';
+import '../../design/surfaces.dart';
+import '../../design/tokens.dart';
+import 'sender_approval.dart' show bankDisplayName;
 import 'sms_import.dart';
 import 'sms_inbox.dart';
 
@@ -37,9 +42,10 @@ class _SmsImportPageState extends State<SmsImportPage> {
   bool _running = false;
   bool? _granted;
 
-  /// Import reads the phone inbox, so it is Android-only
-  /// (step 9.3). An injected provider (tests) counts as supported
-  /// unless a platform override says otherwise.
+  /// Banks found so far during the scan (tags pop in).
+  final _foundBanks = <String>{};
+  int _lastTagScan = -1;
+
   bool get _supported =>
       widget.platform?.isSupported ??
       (widget.provider != null || SmsPlatform().isSupported);
@@ -52,6 +58,21 @@ class _SmsImportPageState extends State<SmsImportPage> {
     });
   }
 
+  Future<void> _refreshFoundBanks(int scanned) async {
+    final db = widget.database;
+    if (db == null || scanned == _lastTagScan) return;
+    _lastTagScan = scanned;
+    final rows = await db.select(db.smsSenders).get();
+    if (!mounted) return;
+    final banks = {
+      for (final r in rows)
+        if (r.bank.isNotEmpty && r.bank != 'unknown') bankDisplayName(r.bank),
+    };
+    if (banks.length != _foundBanks.length) {
+      setState(() => _foundBanks.addAll(banks));
+    }
+  }
+
   Future<void> _start() async {
     final db = widget.database;
     if (db == null || _running) return;
@@ -61,6 +82,8 @@ class _SmsImportPageState extends State<SmsImportPage> {
       _cancel = cancel;
       _result = null;
       _progress = const SmsImportResult();
+      _foundBanks.clear();
+      _lastTagScan = -1;
     });
     final service = SmsImportService(
       db,
@@ -69,7 +92,10 @@ class _SmsImportPageState extends State<SmsImportPage> {
     final result = await service.run(
       cancel: cancel,
       onProgress: (progress) {
-        if (mounted) setState(() => _progress = progress);
+        if (mounted) {
+          setState(() => _progress = progress);
+          _refreshFoundBanks(progress.scanned);
+        }
       },
     );
     if (!mounted) return;
@@ -78,143 +104,188 @@ class _SmsImportPageState extends State<SmsImportPage> {
       _result = result;
       _progress = result;
     });
+    await _refreshFoundBanks(result.scanned + 1);
+    if (!result.cancelled && mounted) {
+      SadafHaptic.success();
+      showSadafSuccess(context, label: 'انجام شد');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final counts = _result ?? _progress;
-    return LocketWideCap(
-      child: Scaffold(
-        appBar: AppBar(title: const Text('وارد کردن پیامک‌های بانکی')),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-          children: [
-            const Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: LocketIconChip(icon: Icons.download_outlined),
-            ),
-            const SizedBox(height: LocketSpace.x4),
-            const Text(
-              'پیامک‌های سه ماه اخیر',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: LocketSpace.x3),
-            const Text(
-              'لاکت پیامک‌های بانکی سه ماه اخیر گوشی را بررسی می‌کند. '
-              'فرستنده‌های تأییدشده به تراکنش تبدیل می‌شوند و '
-              'فرستنده‌های تازه برای تأیید شما می‌آیند؛ تا تأیید '
-              'نکنید تراکنشی ساخته نمی‌شود. متن خام پیامک ذخیره '
-              'نمی‌شود و از گوشی خارج نمی‌شود. وارد کردن دوباره '
-              'بی‌خطر است؛ پیامک‌های تکراری دوباره ثبت نمی‌شوند.',
-              style: TextStyle(
-                fontSize: 15,
-                height: 1.8,
-                color: LocketColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: LocketSpace.x5),
-            if (!_supported)
-              const LocketCard(
-                child: Row(
-                  children: [
-                    LocketIconChip(icon: Icons.phone_android_outlined),
-                    SizedBox(width: LocketSpace.x3),
-                    Expanded(
-                      child: Text(
-                        'وارد کردن پیامک فقط روی گوشی اندروید ممکن '
-                        'است. در ویندوز تراکنش‌ها از راه '
-                        'همگام‌سازی می‌رسند.',
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else if (widget.database == null)
-              const Text(
-                'وارد کردن پیامک فقط روی گوشی اندروید ممکن است',
-                style: TextStyle(color: LocketColors.textSecondary),
-              )
-            else if (_granted == false && !smsTrackingSetting.value)
-              const Text(
-                'اول از «پیامک‌های بانکی» اجازه خواندن پیامک را بدهید',
-                style: TextStyle(color: LocketColors.danger),
-              )
-            else if (_running) ...[
-              LinearProgressIndicator(value: counts?.fraction),
-              const SizedBox(height: LocketSpace.x4),
-              OutlinedButton(
-                onPressed: () => _cancel?.cancel(),
-                child: const Text('لغو وارد کردن'),
-              ),
-            ] else
-              FilledButton(
-                onPressed: _start,
-                child: Text(
-                  _result == null
-                      ? 'شروع وارد کردن سه ماه اخیر'
-                      : 'وارد کردن دوباره',
-                ),
-              ),
-            if (counts != null) ...[
-              const SizedBox(height: LocketSpace.x5),
-              Text(
-                _running
-                    ? 'در حال بررسی پیامک‌ها'
-                    : counts.cancelled
-                    ? 'وارد کردن لغو شد؛ ادامه‌اش با اجرای دوباره ممکن است'
-                    : 'وارد کردن تمام شد',
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: LocketSpace.x3),
-              LocketCard(
-                child: Column(
-                  children: [
-                    _countRow(
-                      counts.total == null
-                          ? 'پیامک بررسی‌شده'
-                          : 'پیامک بررسی‌شده از ${counts.total}',
-                      counts.scanned,
-                    ),
-                    _countRow('تراکنش ثبت‌شده', counts.imported),
-                    _countRow('تکراری ردشده', counts.duplicates),
-                    _countRow(
-                      'فرستنده تازه برای تأیید',
-                      counts.newPendingSenders,
-                    ),
-                    _countRow('در انتظار تأیید فرستنده', counts.pendingItems),
-                    _countRow('خوانده‌نشده در بازبینی', counts.unparsed),
-                    _countRow('فرستنده ردشده ردشده', counts.rejectedSkipped),
-                  ],
-                ),
-              ),
-              if (counts.newPendingSenders > 0) ...[
-                const SizedBox(height: LocketSpace.x3),
-                const Text(
-                  'فرستنده‌های تازه را در «فرستنده‌های پیامک» تأیید کنید '
-                  'تا تراکنش‌هایشان ثبت شود',
-                  style: TextStyle(color: LocketColors.textSecondary),
-                ),
-              ],
-            ],
-          ],
+    return SadafPage(
+      title: 'وارد کردن پیامک‌های بانکی',
+      children: [
+        Text(
+          'پیامک‌های سه ماه اخیر',
+          style: sadafText(SadafType.title, FontWeight.w800),
         ),
-      ),
+        const SizedBox(height: SadafSpace.s2),
+        Text(
+          'لاکت پیامک‌های بانکی سه ماه اخیر گوشی را بررسی می‌کند. '
+          'فرستنده‌های تأییدشده به تراکنش تبدیل می‌شوند و '
+          'فرستنده‌های تازه برای تأیید شما می‌آیند؛ تا تأیید '
+          'نکنید تراکنشی ساخته نمی‌شود. متن خام پیامک ذخیره '
+          'نمی‌شود و از گوشی خارج نمی‌شود. وارد کردن دوباره '
+          'بی‌خطر است؛ پیامک‌های تکراری دوباره ثبت نمی‌شوند.',
+          style: sadafText(SadafType.body, FontWeight.w500, SadafColor.ink2),
+        ),
+        const SizedBox(height: SadafSpace.s5),
+        if (!_supported)
+          const SadafBanner(
+            text:
+                'وارد کردن پیامک فقط روی گوشی اندروید ممکن است. '
+                'در ویندوز تراکنش‌ها از راه همگام‌سازی می‌رسند.',
+            icon: Icons.phone_android_outlined,
+          )
+        else if (widget.database == null)
+          const SadafBanner(
+            text: 'وارد کردن پیامک فقط روی گوشی اندروید ممکن است',
+            icon: Icons.phone_android_outlined,
+          )
+        else if (_granted == false && !smsTrackingSetting.value)
+          const SadafBanner(
+            text: 'اول از «پیامک‌های بانکی» اجازه خواندن پیامک را بدهید',
+            icon: Icons.warning_amber_outlined,
+            tone: SadafTone.warn,
+          )
+        else if (_running) ...[
+          _scanCard(counts),
+          const SizedBox(height: SadafSpace.s4),
+          SadafButton(
+            label: 'لغو وارد کردن',
+            kind: SadafButtonKind.secondary,
+            onTap: () => _cancel?.cancel(),
+          ),
+        ] else
+          SadafButton(
+            label: _result == null
+                ? 'شروع وارد کردن سه ماه اخیر'
+                : 'وارد کردن دوباره',
+            icon: Icons.download_outlined,
+            onTap: _start,
+          ),
+        if (!_running && counts != null && _result != null) ...[
+          const SizedBox(height: SadafSpace.s5),
+          SadafBanner(
+            text: counts.cancelled
+                ? 'وارد کردن لغو شد؛ ادامه‌اش با اجرای دوباره ممکن است'
+                : 'وارد کردن تمام شد',
+            icon: counts.cancelled
+                ? Icons.warning_amber_outlined
+                : Icons.check_circle_outline,
+            tone: counts.cancelled ? SadafTone.warn : SadafTone.pos,
+          ),
+          const SizedBox(height: SadafSpace.s4),
+          if (_foundBanks.isNotEmpty) ...[
+            _bankTags(),
+            const SizedBox(height: SadafSpace.s4),
+          ],
+          SadafFactList(
+            facts: [
+              ('پیامک بررسی‌شده', faNum(counts.scanned)),
+              ('تراکنش ثبت‌شده', faNum(counts.imported)),
+              ('تکراری ردشده', faNum(counts.duplicates)),
+              ('فرستنده تازه برای تأیید', faNum(counts.newPendingSenders)),
+              ('در انتظار تأیید فرستنده', faNum(counts.pendingItems)),
+              ('خوانده‌نشده در بازبینی', faNum(counts.unparsed)),
+              ('فرستنده ردشده', faNum(counts.rejectedSkipped)),
+            ],
+          ),
+          if (counts.newPendingSenders > 0) ...[
+            const SizedBox(height: SadafSpace.s3),
+            Text(
+              'فرستنده‌های تازه را در «فرستنده‌های پیامک» تأیید کنید '
+              'تا تراکنش‌هایشان ثبت شود',
+              style: sadafText(SadafType.sm, FontWeight.w500, SadafColor.ink2),
+            ),
+          ],
+        ],
+      ],
     );
   }
 
-  Widget _countRow(String label, int value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 6),
-    child: Row(
-      children: [
-        Expanded(child: Text(label)),
-        Text(
-          toPersianDigits('$value'),
-          style: const TextStyle(fontWeight: FontWeight.w700),
+  Widget _bankTags() => Wrap(
+    spacing: SadafSpace.s2,
+    runSpacing: SadafSpace.s2,
+    children: [
+      for (final bank in _foundBanks)
+        TweenAnimationBuilder<double>(
+          key: ValueKey('found-$bank'),
+          tween: Tween(begin: 0.6, end: 1),
+          duration: sadafDuration(context, const Duration(milliseconds: 380)),
+          curve: SadafMotionToken.easePop,
+          builder: (_, scale, child) =>
+              Transform.scale(scale: scale, child: child),
+          child: SadafTag(label: bank),
         ),
-      ],
-    ),
+    ],
   );
+
+  Widget _scanCard(SmsImportResult? counts) {
+    final scanned = counts?.scanned ?? 0;
+    final total = counts?.total;
+    final fraction = counts?.fraction;
+    return Container(
+      padding: const EdgeInsets.all(SadafSpace.s5),
+      decoration: BoxDecoration(
+        color: SadafColor.surface,
+        borderRadius: BorderRadius.circular(SadafRadius.lg),
+        border: Border.all(color: SadafColor.edge),
+        boxShadow: const [SadafShadow.surface],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Expanded(
+                child: Text(
+                  'در حال بررسی پیامک‌ها',
+                  style: sadafText(SadafType.body, FontWeight.w700),
+                ),
+              ),
+              Text(
+                faNum(scanned),
+                style: sadafText(SadafType.num, FontWeight.w800),
+              ),
+            ],
+          ),
+          Text(
+            total == null
+                ? 'پیامک بررسی‌شده'
+                : 'پیامک بررسی‌شده از ${faNum(total)}'
+                      '${fraction == null ? '' : ' · ${faNum((fraction * 100).round())}٪'}',
+            style: sadafText(SadafType.cap, FontWeight.w500, SadafColor.ink2),
+          ),
+          const SizedBox(height: SadafSpace.s3),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(SadafRadius.pill),
+            child: Stack(
+              children: [
+                Container(height: 8, color: SadafColor.line),
+                AnimatedFractionallySizedBox(
+                  duration: sadafDuration(
+                    context,
+                    const Duration(milliseconds: 380),
+                  ),
+                  curve: Curves.easeOutCubic,
+                  widthFactor: (fraction ?? 0.08).clamp(0.02, 1),
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Container(height: 8, color: SadafColor.accent),
+                ),
+              ],
+            ),
+          ),
+          if (_foundBanks.isNotEmpty) ...[
+            const SizedBox(height: SadafSpace.s4),
+            _bankTags(),
+          ],
+        ],
+      ),
+    );
+  }
 }

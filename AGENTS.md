@@ -166,3 +166,4 @@ Each fact has one canonical owner:
 - Security scan command: [TBD]
 - Coding style overrides (language idioms): User-facing text is standard Persian (fa-IR, RTL) with a light/default theme only (no dark theme, no theme switcher). Code, identifiers, comments, and docs stay English only.
 - Phase gate: satisfied 2026-12-23 (R-059); build in small verified steps.
+- Sadaf Phase 2 (R-092): commit locally before each stage so any stage can be reverted; no push unless the owner asks (owner rule 2026-12-26). No release without an explicit owner request.

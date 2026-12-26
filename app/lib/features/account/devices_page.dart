@@ -3,8 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/db/database.dart';
 import '../../core/jalali.dart';
 import '../../core/money.dart' show toPersianDigits;
-import '../../core/theme.dart';
-import '../../ui/components.dart';
+import '../../design/components.dart';
+import '../../design/states.dart';
+import '../../design/surfaces.dart';
+import '../../design/tokens.dart';
 import 'auth_service.dart';
 import 'device_service.dart';
 import 'sync_crypto.dart';
@@ -16,26 +18,52 @@ import 'sync_key_service.dart';
 /// local data and per-device PIN stay untouched, and signing in
 /// again with the account password is the way back.
 class DevicesPage extends StatelessWidget {
-  const DevicesPage({super.key, this.service, this.database, this.devices});
+  const DevicesPage({
+    super.key,
+    this.service,
+    this.database,
+    this.devices,
+    this.syncKeys,
+    this.onSignedOutEverywhere,
+  });
 
   final AuthService? service;
   final LocketDatabase? database;
   final DeviceService? devices;
+  final SyncKeyService? syncKeys;
+  final VoidCallback? onSignedOutEverywhere;
 
   @override
   Widget build(BuildContext context) {
-    return LocketWideCap(
-      child: Scaffold(
-        appBar: AppBar(title: const Text('دستگاه‌ها و نشست‌ها')),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
-          children: [
-            DevicesSection(
-              service: service,
-              database: database,
-              devices: devices,
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: SadafAmbient(
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+                children: [
+                  SadafHeader(
+                    title: 'دستگاه‌ها و نشست‌ها',
+                    onBack: Navigator.of(context).canPop()
+                        ? () => Navigator.of(context).maybePop()
+                        : null,
+                  ),
+                  const SizedBox(height: SadafSpace.s3),
+                  DevicesSection(
+                    service: service,
+                    database: database,
+                    devices: devices,
+                    syncKeys: syncKeys,
+                    onSignedOutEverywhere: onSignedOutEverywhere,
+                    onOpenAccount: () => Navigator.of(context).maybePop(),
+                  ),
+                ],
+              ),
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -50,16 +78,22 @@ class DevicesSection extends StatefulWidget {
     this.service,
     this.database,
     this.devices,
+    this.syncKeys,
     this.onSignedOutEverywhere,
+    this.onOpenAccount,
   });
 
   final AuthService? service;
   final LocketDatabase? database;
   final DeviceService? devices;
+  final SyncKeyService? syncKeys;
 
   /// Called after sign-out-everywhere so the account page can
   /// fall back to its sign-in form.
   final VoidCallback? onSignedOutEverywhere;
+
+  /// Opens the account page from the signed-out state (S11).
+  final VoidCallback? onOpenAccount;
 
   @override
   State<DevicesSection> createState() => _DevicesSectionState();
@@ -70,10 +104,9 @@ class _DevicesSectionState extends State<DevicesSection> {
   late final DeviceService _devices =
       widget.devices ??
       DeviceService(auth: _service, database: widget.database);
-  late final SyncKeyService _keys = SyncKeyService(
-    auth: _service,
-    database: widget.database,
-  );
+  late final SyncKeyService _keys =
+      widget.syncKeys ??
+      SyncKeyService(auth: _service, database: widget.database);
 
   AuthSession? _session;
   SyncDataKey? _dataKey;
@@ -171,6 +204,53 @@ class _DevicesSectionState extends State<DevicesSection> {
     _ => Icons.devices_other_outlined,
   };
 
+  /// Confirm sheet (S12): never a dialog.
+  Future<bool> _confirmSheet({
+    required String title,
+    required String text,
+    required String confirmLabel,
+  }) async {
+    final result = await showSadafSheet<bool>(
+      context,
+      semanticLabel: title,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              style: SadafType.style(SadafType.title, FontWeight.w800),
+            ),
+            const SizedBox(height: SadafSpace.s3),
+            Text(
+              text,
+              style: SadafType.style(
+                SadafType.body,
+                FontWeight.w500,
+                color: SadafColor.ink2,
+              ),
+            ),
+            const SizedBox(height: SadafSpace.s5),
+            SadafButton(
+              label: confirmLabel,
+              kind: SadafButtonKind.danger,
+              onTap: () => Navigator.of(context).pop(true),
+            ),
+            const SizedBox(height: SadafSpace.s2),
+            SadafButton(
+              label: 'انصراف',
+              kind: SadafButtonKind.text,
+              onTap: () => Navigator.of(context).pop(false),
+            ),
+          ],
+        ),
+      ),
+    );
+    return result ?? false;
+  }
+
   Future<void> _rename(DeviceInfo device) async {
     final session = _session;
     final dataKey = _dataKey;
@@ -184,28 +264,45 @@ class _DevicesSectionState extends State<DevicesSection> {
       return;
     }
     final controller = TextEditingController(text: device.displayName);
-    final label = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('نام دستگاه'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 60,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
-          decoration: const InputDecoration(labelText: 'نام تازه'),
+    final label = await showSadafSheet<String>(
+      context,
+      semanticLabel: 'نام دستگاه',
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          20 + MediaQuery.viewInsetsOf(context).bottom,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('انصراف'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('ذخیره'),
-          ),
-        ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'نام دستگاه',
+              style: SadafType.style(SadafType.title, FontWeight.w800),
+            ),
+            const SizedBox(height: SadafSpace.s4),
+            SadafField(
+              label: 'نام تازه',
+              controller: controller,
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
+            ),
+            const SizedBox(height: SadafSpace.s4),
+            SadafButton(
+              label: 'ذخیره',
+              onTap: () => Navigator.of(context).pop(controller.text.trim()),
+            ),
+            const SizedBox(height: SadafSpace.s2),
+            SadafButton(
+              label: 'انصراف',
+              kind: SadafButtonKind.text,
+              onTap: () => Navigator.of(context).pop(),
+            ),
+          ],
+        ),
       ),
     );
     controller.dispose();
@@ -229,30 +326,17 @@ class _DevicesSectionState extends State<DevicesSection> {
   Future<void> _revoke(DeviceInfo device) async {
     final session = _session;
     if (session == null || device.isCurrent || device.isRevoked) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('حذف «${device.displayName}»؟'),
-        content: Text(
+    final confirmed = await _confirmSheet(
+      title: 'حذف «${device.displayName}»؟',
+      text:
           'آخرین فعالیت: ${_jalaliStamp(device.lastSeenAt)}\n'
           'همگام‌سازی این دستگاه همان لحظه روی سرور قطع می‌شود؛ '
           'تغییراتی که هنوز از آن دستگاه فرستاده نشده‌اند نمی‌رسند. '
           'داده‌های روی خودش سر جایشان می‌مانند و اگر دوباره با رمز '
           'حساب وارد شود، برمی‌گردد.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('انصراف'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('حذف دستگاه'),
-          ),
-        ],
-      ),
+      confirmLabel: 'حذف دستگاه',
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     setState(() => _busy = true);
     try {
       await _devices.revoke(session, device);
@@ -268,28 +352,15 @@ class _DevicesSectionState extends State<DevicesSection> {
   Future<void> _signOutEverywhere() async {
     final session = _session;
     if (session == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('خروج از همه دستگاه‌ها؟'),
-        content: const Text(
+    final confirmed = await _confirmSheet(
+      title: 'خروج از همه دستگاه‌ها؟',
+      text:
           'همه دستگاه‌ها، از جمله همین دستگاه، از حساب بیرون '
           'می‌افتند و همگام‌سازی‌شان قطع می‌شود. داده‌های روی هر '
           'دستگاه سر جایشان می‌مانند.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('انصراف'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('خروج از همه'),
-          ),
-        ],
-      ),
+      confirmLabel: 'خروج از همه',
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     setState(() => _busy = true);
     try {
       await _devices.signOutEverywhere(session);
@@ -318,154 +389,196 @@ class _DevicesSectionState extends State<DevicesSection> {
     }
   }
 
+  // ---- Sadaf UI (S11-S12, R-092 Stage 9). Logic above is
+  // untouched; this section is appearance only. ----
+
+  TextStyle _title() => SadafType.style(SadafType.title, FontWeight.w800);
+
+  TextStyle _body([Color color = SadafColor.ink2]) =>
+      SadafType.style(SadafType.body, FontWeight.w500, color: color);
+
+  Widget? _messageBanner() {
+    if (_message == null) return null;
+    return Semantics(
+      liveRegion: true,
+      child: SadafBanner(
+        text: _message!,
+        icon: _messageIsError
+            ? Icons.error_outline
+            : Icons.check_circle_outline,
+        tone: _messageIsError ? SadafTone.neg : SadafTone.pos,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 32),
-        child: Center(
-          child: Semantics(
-            label: 'در حال بارگذاری',
-            child: CircularProgressIndicator(),
-          ),
-        ),
+      return const Padding(
+        padding: EdgeInsets.only(top: 24),
+        child: SadafSkeleton(bars: 4),
       );
     }
     if (_session == null) {
-      return LocketCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'دستگاه‌ها و نشست‌ها',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: LocketSpace.x2),
-            const Text(
-              'برای دیدن دستگاه‌های واردشده، اول از صفحه حساب کاربری '
-              'وارد حسابتان شوید.',
-              style: TextStyle(color: LocketColors.textSecondary),
-            ),
-            if (_message != null) ...[
-              const SizedBox(height: LocketSpace.x3),
-              Text(
-                _message!,
-                style: TextStyle(
-                  color: _messageIsError
-                      ? LocketColors.danger
-                      : LocketColors.textSecondary,
-                ),
-              ),
-            ],
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SadafBanner(
+            text:
+                'برای دیدن دستگاه‌های واردشده، اول از صفحه حساب کاربری '
+                'وارد حسابتان شوید.',
+            icon: Icons.person_outline,
+          ),
+          if (_messageBanner() case final banner?) ...[
+            const SizedBox(height: SadafSpace.s4),
+            banner,
           ],
-        ),
+          if (widget.onOpenAccount != null) ...[
+            const SizedBox(height: SadafSpace.s4),
+            SadafButton(
+              label: 'حساب کاربری',
+              kind: SadafButtonKind.secondary,
+              onTap: widget.onOpenAccount,
+            ),
+          ],
+        ],
       );
     }
     final devices = _list ?? const <DeviceInfo>[];
-    return LocketCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Row(
-            children: [
-              LocketIconChip(icon: Icons.devices_outlined),
-              SizedBox(width: LocketSpace.x3),
-              Expanded(
-                child: Text(
-                  'دستگاه‌ها و نشست‌ها',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
+    final removed = _loadFailed && (_message?.contains('حذف شده است') ?? false);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'حذف یک دستگاه، همگام‌سازی‌اش را همان لحظه روی سرور '
+          'قطع می‌کند؛ رمز قفل هر دستگاه فقط روی خودش می‌ماند.',
+          style: _body(),
+        ),
+        const SizedBox(height: SadafSpace.s4),
+        if (_messageBanner() case final banner?) ...[
+          banner,
+          const SizedBox(height: SadafSpace.s4),
+        ],
+        if (_loadFailed) ...[
+          if (!removed) ...[
+            if (_message == null)
+              const SadafBanner(
+                text:
+                    'فهرست دستگاه‌ها خوانده نشد؛ اینترنت را بررسی کنید و '
+                    'دوباره تلاش کنید.',
+                icon: Icons.cloud_off_outlined,
+                tone: SadafTone.neg,
               ),
-            ],
-          ),
-          const SizedBox(height: LocketSpace.x2),
-          const Text(
-            'حذف یک دستگاه، همگام‌سازی‌اش را همان لحظه روی سرور '
-            'قطع می‌کند؛ رمز قفل هر دستگاه فقط روی خودش می‌ماند.',
-            style: TextStyle(color: LocketColors.textSecondary),
-          ),
-          if (_message != null) ...[
-            const SizedBox(height: LocketSpace.x3),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                _message!,
-                style: TextStyle(
-                  color: _messageIsError
-                      ? LocketColors.danger
-                      : LocketColors.textSecondary,
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: LocketSpace.x3),
-          if (_loadFailed) ...[
-            const Text(
-              'فهرست دستگاه‌ها خوانده نشد.',
-              style: TextStyle(color: LocketColors.danger),
-            ),
-            const SizedBox(height: LocketSpace.x2),
-            OutlinedButton.icon(
-              onPressed: _busy
+            const SizedBox(height: SadafSpace.s3),
+            SadafButton(
+              label: 'تلاش دوباره',
+              kind: SadafButtonKind.secondary,
+              icon: Icons.refresh_outlined,
+              loading: _busy,
+              onTap: _busy
                   ? null
                   : () {
                       setState(() => _loading = true);
                       _load();
                     },
-              icon: const Icon(Icons.refresh_outlined),
-              label: const Text('تلاش دوباره'),
-            ),
-          ] else if (devices.isEmpty)
-            const Text(
-              'هنوز دستگاهی ثبت نشده است.',
-              style: TextStyle(color: LocketColors.textSecondary),
-            ),
-          for (final device in devices) ...[
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: LocketIconChip(icon: _platformIcon(device.platform)),
-              title: Text(
-                device.isCurrent
-                    ? '${device.displayName} (همین دستگاه)'
-                    : device.displayName,
-              ),
-              subtitle: Text(
-                device.isRevoked
-                    ? 'حذف‌شده؛ دیگر همگام نمی‌شود'
-                    : 'آخرین فعالیت: ${_jalaliStamp(device.lastSeenAt)}',
-              ),
-              trailing: device.isRevoked
-                  ? null
-                  : PopupMenuButton<String>(
-                      tooltip: 'گزینه‌های ${device.displayName}',
-                      enabled: !_busy,
-                      onSelected: (value) {
-                        if (value == 'rename') _rename(device);
-                        if (value == 'revoke') _revoke(device);
-                      },
-                      itemBuilder: (context) => [
-                        PopupMenuItem(
-                          value: 'rename',
-                          enabled: _dataKey != null,
-                          child: const Text('تغییر نام'),
-                        ),
-                        if (!device.isCurrent)
-                          const PopupMenuItem(
-                            value: 'revoke',
-                            child: Text('حذف این دستگاه'),
-                          ),
-                      ],
-                    ),
             ),
           ],
-          const SizedBox(height: LocketSpace.x3),
-          OutlinedButton.icon(
-            onPressed: _busy || _loadFailed ? null : _signOutEverywhere,
-            icon: const Icon(Icons.logout_outlined),
-            label: const Text('خروج از همه دستگاه‌ها'),
+        ] else if (devices.isEmpty)
+          const SadafEmptyState(
+            icon: Icons.devices_outlined,
+            message: 'هنوز دستگاهی ثبت نشده است.',
+          )
+        else
+          SadafList(
+            children: [
+              for (final device in devices)
+                SadafRow(
+                  title: device.isCurrent
+                      ? '${device.displayName} (همین دستگاه)'
+                      : device.displayName,
+                  caption: device.isRevoked
+                      ? 'حذف‌شده؛ دیگر همگام نمی‌شود'
+                      : 'آخرین فعالیت: ${_jalaliStamp(device.lastSeenAt)}',
+                  icon: _platformIcon(device.platform),
+                  tone: device.isRevoked ? SadafTone.neg : SadafTone.normal,
+                  trailing: device.isRevoked
+                      ? null
+                      : const SizedBox(
+                          width: 20,
+                          child: Icon(
+                            Icons.more_vert,
+                            size: 20,
+                            color: SadafColor.ink2,
+                          ),
+                        ),
+                  onTap: device.isRevoked || _busy
+                      ? null
+                      : () => _openDeviceMenu(device),
+                ),
+            ],
           ),
-        ],
+        const SizedBox(height: SadafSpace.s4),
+        SadafButton(
+          label: 'خروج از همه دستگاه‌ها',
+          kind: SadafButtonKind.text,
+          loading: _busy,
+          onTap: _busy || _loadFailed ? null : _signOutEverywhere,
+        ),
+      ],
+    );
+  }
+
+  /// Device menu sheet (S12).
+  Future<void> _openDeviceMenu(DeviceInfo device) async {
+    final action = await showSadafSheet<String>(
+      context,
+      semanticLabel: 'گزینه‌های ${device.displayName}',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text('گزینه‌های ${device.displayName}', style: _title()),
+            ),
+            const SizedBox(height: SadafSpace.s4),
+            SadafList(
+              children: [
+                SadafRow(
+                  title: 'تغییر نام',
+                  icon: Icons.edit_outlined,
+                  showChevron: true,
+                  onTap: _dataKey == null
+                      ? null
+                      : () => Navigator.of(context).pop('rename'),
+                ),
+                if (!device.isCurrent)
+                  SadafRow(
+                    title: 'حذف این دستگاه',
+                    icon: Icons.delete_outline,
+                    tone: SadafTone.neg,
+                    showChevron: true,
+                    onTap: () => Navigator.of(context).pop('revoke'),
+                  ),
+              ],
+            ),
+            if (_dataKey == null) ...[
+              const SizedBox(height: SadafSpace.s3),
+              Text(
+                'برای تغییر نام، اول رمزنگاری همگام‌سازی را روی همین '
+                'دستگاه باز کنید؛ نام دستگاه رمزنگاری‌شده نگه داشته '
+                'می‌شود.',
+                style: _body(),
+              ),
+            ],
+          ],
+        ),
       ),
     );
+    if (!mounted) return;
+    if (action == 'rename') await _rename(device);
+    if (action == 'revoke') await _revoke(device);
   }
 }

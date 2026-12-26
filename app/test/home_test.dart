@@ -7,9 +7,7 @@ import 'package:locket/features/home.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('Home Pearl glass hero with month tiles', (
-    tester,
-  ) async {
+  testWidgets('Home Pearl glass hero with month tiles', (tester) async {
     var tab = -1;
     final db = LocketDatabase.memory();
     addTearDown(db.close);
@@ -27,11 +25,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('سلام، میلاد'), findsOneWidget);
-    expect(find.byTooltip('جست‌وجو'), findsOneWidget);
-    expect(find.byTooltip('اعلان‌ها، ۰ مورد نیازمند توجه'), findsOneWidget);
-    expect(find.textContaining('۵۰٬۱۱۵٬۰۰۰'), findsOneWidget);
-    for (final label in ['واریز این ماه', 'برداشت این ماه', 'تراکنش‌های اخیر']) {
+    expect(find.text('سلام'), findsOneWidget);
+    expect(find.bySemanticsLabel('جست‌وجو'), findsOneWidget);
+    expect(find.bySemanticsLabel('اعلان‌ها، ۰ مورد'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('۵۰٬۱۱۵٬۰۰۰')), findsOneWidget);
+    for (final label in [
+      'خلاصه این ماه',
+      'واریز',
+      'برداشت',
+      'مانده ماه',
+      'تراکنش‌های اخیر',
+    ]) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
     expect(tab, -1);
@@ -61,13 +65,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.textContaining('برداشت '), 300);
+    await tester.scrollUntilVisible(find.text('برداشت'), 300);
     await tester.pumpAndSettle();
     final amount = find.textContaining('۶٬۴۲۰٬۰۰۰').first;
     // Amount below the label instead of touching it (audit).
     expect(
       tester.getTopLeft(amount).dy,
-      greaterThan(tester.getBottomLeft(find.textContaining('برداشت ')).dy - 1),
+      greaterThan(tester.getBottomLeft(find.text('برداشت')).dy - 1),
     );
   });
 

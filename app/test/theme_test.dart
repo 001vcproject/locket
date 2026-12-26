@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:locket/core/theme.dart';
+import 'package:locket/design/tokens.dart';
 
 void main() {
   test('theme is light-only with bundled Vazirmatn font (R-004, R-050)', () {
@@ -20,10 +21,10 @@ void main() {
       final minSize = theme.iconButtonTheme.style?.minimumSize?.resolve({});
       expect(minSize, const Size(48, 48));
       final offTrack = theme.switchTheme.trackColor?.resolve({});
-      expect(offTrack, isNot(LocketColors.sunken));
+      expect(offTrack, isNot(SadafColor.row));
       final selectedSegment = theme.segmentedButtonTheme.style?.backgroundColor
           ?.resolve({WidgetState.selected});
-      expect(selectedSegment, LocketColors.surface);
+      expect(selectedSegment, SadafColor.white);
     },
   );
 

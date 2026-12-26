@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:locket/core/app_lock.dart';
+import 'package:locket/design/components.dart';
 import 'package:locket/core/biometric.dart';
 import 'package:locket/core/db/database.dart';
 import 'package:locket/core/jalali.dart';
@@ -59,7 +60,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('fa', 'IR'),
-        home: SettingsPage(lockService: service),
+        home: SettingsGroupPage(groupId: 'security', lockService: service),
       ),
     );
     await tester.pumpAndSettle();
@@ -67,12 +68,7 @@ void main() {
       find.textContaining('Windows Hello در این نسخه پشتیبانی نمی‌شود'),
       findsOneWidget,
     );
-    final toggle = tester.widget<SwitchListTile>(
-      find.ancestor(
-        of: find.text('ورود با اثر انگشت'),
-        matching: find.byType(SwitchListTile),
-      ),
-    );
+    final toggle = tester.widget<SadafSwitch>(find.byType(SadafSwitch).first);
     expect(toggle.onChanged, isNull);
     expect(toggle.value, isFalse);
   });

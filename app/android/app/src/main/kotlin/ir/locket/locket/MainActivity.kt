@@ -161,6 +161,19 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(null)
                 }
                 "openAutostartSettings" -> result.success(openAutostartSettings())
+                // R-079/G05 persistent notification: Dart sends
+                // these from the SMS-tracking toggle, onboarding
+                // and shell entry; the handler lives in
+                // PersistentNotification.kt (IMPORTANCE_MIN,
+                // ongoing, silent, shade only on stock Android).
+                "showPersistentNotification" -> {
+                    PersistentNotification.setWanted(this, true)
+                    result.success(null)
+                }
+                "hidePersistentNotification" -> {
+                    PersistentNotification.setWanted(this, false)
+                    result.success(null)
+                }
                 "openAppSettings" -> {
                     startActivity(
                         Intent(

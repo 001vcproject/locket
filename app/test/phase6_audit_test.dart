@@ -8,7 +8,7 @@ import 'package:locket/features/notebook/notes.dart';
 import 'package:locket/features/notebook/obligations.dart';
 import 'package:locket/features/notebook/reminders.dart';
 import 'package:locket/features/notebook/transaction_linking.dart';
-import 'package:locket/features/sample_pages.dart';
+import 'package:locket/features/search_page.dart';
 import 'package:material_ui/material_ui.dart';
 
 class FakeScheduler implements ReminderScheduler {

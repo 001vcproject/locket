@@ -208,8 +208,12 @@ void main() {
       await tester.pumpWidget(_app(VaultPage(database: db, clipboard: clip)));
       await tester.pumpAndSettle();
 
-      // Quick copy from the list; feedback never shows the secret.
-      await tester.tap(find.byTooltip('کپی رمز عبور ایمیل کاری'));
+      // Quick copy from the list menu; feedback never shows
+      // the secret.
+      await tester.longPress(find.text('ایمیل کاری'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('کپی رمز عبور'));
+      await tester.pumpAndSettle();
       await tester.pump();
       expect(stored, _fakeSecret);
       expect(find.textContaining('کپی شد'), findsOneWidget);
@@ -270,14 +274,11 @@ void main() {
     addTearDown(db.close);
     await tester.pumpWidget(_app(VaultPage(database: db)));
     await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('افزودن'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('رمز جدید'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('رمز جدید').last);
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'رمز عبور'),
-      'password',
-    );
+    await tester.enterText(find.byType(TextField).at(2), 'password');
     await tester.pump();
     expect(find.text('خیلی ضعیف'), findsOneWidget);
 
@@ -289,9 +290,7 @@ void main() {
     expect(find.text('خیلی قوی'), findsOneWidget);
     await tester.tap(find.text('استفاده از این رمز'));
     await tester.pumpAndSettle();
-    final field = tester.widget<TextField>(
-      find.widgetWithText(TextField, 'رمز عبور'),
-    );
+    final field = tester.widget<TextField>(find.byType(TextField).at(2));
     expect(field.controller!.text.length, 16);
     expect(field.controller!.text, isNot('password'));
     expect(field.obscureText, isFalse);

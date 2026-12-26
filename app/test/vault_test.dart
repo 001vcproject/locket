@@ -342,12 +342,16 @@ void main() {
     expect(find.byTooltip('کپی رمز عبور'), findsOneWidget);
 
     // Delete asks first, then the item sits in trash.
-    await tester.tap(find.byTooltip('حذف'));
+    await tester.tap(find.bySemanticsLabel('گزینه‌ها'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('انتقال به سطل'));
     await tester.pumpAndSettle();
     expect(find.text('انتقال به سطل؟'), findsOneWidget);
     await tester.tap(find.text('انتقال به سطل').last);
     await tester.pumpAndSettle();
     expect(find.text('ایمیل کاری'), findsNothing);
+    await tester.ensureVisible(find.text('سطل'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('سطل'));
     await tester.pumpAndSettle();
     expect(find.text('ایمیل کاری'), findsOneWidget);
@@ -365,20 +369,14 @@ void main() {
     );
     await tester.pumpWidget(_app(VaultPage(database: db)));
     await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('افزودن'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('رمز جدید'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('رمز جدید').last);
-    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'ایمیل کاری');
+    await tester.enterText(find.byType(TextField).at(1), 'meelad@example.com');
     await tester.enterText(
-      find.widgetWithText(TextField, 'نام سرویس'),
-      'ایمیل کاری',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'نام کاربری'),
-      'meelad@example.com',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'رمز عبور'),
+      find.byType(TextField).at(2),
       'synthetic-another-fake-71',
     );
     await tester.ensureVisible(find.text('ذخیره'));

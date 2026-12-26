@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:locket/core/app_lock.dart' show MemorySecureStore;
 import 'package:locket/core/db/database.dart';
+import 'package:locket/design/components.dart' show SadafButton;
 import 'package:locket/core/theme.dart';
 import 'package:locket/features/account/auth_service.dart';
 import 'package:locket/features/onboarding/onboarding_page.dart';
@@ -100,15 +101,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // E03 welcome first (Stage 8), then permissions.
+    expect(find.text('به لاکت خوش آمدید'), findsOneWidget);
+    await tester.tap(find.text('ادامه'));
+    await tester.pumpAndSettle();
     expect(find.text('پیامک‌های بانکی'), findsWidgets);
     expect(find.textContaining('بدون دسترسی پیامک'), findsWidgets);
     // Continue is disabled until SMS + notifications + exact alarm.
     await tester.scrollUntilVisible(find.text('ادامه: ساختن حساب'), 200);
     final continueButton = find.widgetWithText(
-      FilledButton,
+      SadafButton,
       'ادامه: ساختن حساب',
     );
-    expect(tester.widget<FilledButton>(continueButton).onPressed, isNull);
+    expect(tester.widget<SadafButton>(continueButton).onTap, isNull);
     await tester.scrollUntilVisible(find.text('پیامک‌های بانکی'), -200);
 
     await tester.tap(find.text('دادن دسترسی').first);
@@ -132,10 +137,10 @@ void main() {
     await tester.scrollUntilVisible(find.text('ادامه: ساختن حساب'), 200);
     expect(
       tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'ادامه: ساختن حساب'),
+          .widget<SadafButton>(
+            find.widgetWithText(SadafButton, 'ادامه: ساختن حساب'),
           )
-          .onPressed,
+          .onTap,
       isNotNull,
     );
     await tester.tap(find.text('ادامه: ساختن حساب'));
@@ -167,7 +172,7 @@ void main() {
       await tester.pump();
     }
     await tester.pumpAndSettle();
-    expect(find.text('سلام، میلاد'), findsOneWidget);
+    expect(find.text('سلام'), findsOneWidget);
 
     await tester.binding.handlePopRoute();
     await tester.pump();

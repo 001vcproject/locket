@@ -35,13 +35,13 @@ void main() {
     pendingSmsSenders.value = 2;
     openDiscrepancies.value = 1;
     await t.pumpAndSettle();
-    expect(find.textContaining('نیازمند توجه'), findsWidgets);
+    expect(find.textContaining('۱ از ۲'), findsOneWidget);
     expect(find.text('فرستنده پیامک جدید'), findsOneWidget);
-    expect(find.text('مورد بعدی'), findsOneWidget);
-    await t.tap(find.text('مورد بعدی'));
+    expect(find.textContaining('بکش برای مورد بعدی'), findsOneWidget);
+    await t.tap(find.textContaining('بکش برای مورد بعدی'));
     await t.pumpAndSettle();
     expect(find.text('مغایرت موجودی'), findsOneWidget);
-    expect(find.text('واریز این ماه'), findsOneWidget);
+    expect(find.text('خلاصه این ماه'), findsOneWidget);
   });
 
   testWidgets('R-090 notebook bento tiles + FAB sheet', (t) async {
@@ -61,13 +61,13 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('یادآوری‌ها'), findsOneWidget);
     expect(find.text('بدهی و چک'), findsOneWidget);
-    expect(find.byType(FloatingActionButton), findsOneWidget);
-    await t.tap(find.text('یادداشت جدید'));
+    expect(find.bySemanticsLabel('یادداشت جدید'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('یادداشت جدید'));
     await t.pumpAndSettle();
     expect(find.text('چک‌لیست جدید'), findsOneWidget);
   });
 
-  testWidgets('R-090 vault bento + TOTP spotlight + FAB', (t) async {
+  testWidgets('Sadaf vault TOTP strip + add button', (t) async {
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -91,8 +91,8 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('کدهای یک‌بارمصرف'), findsOneWidget);
     expect(find.text('GitHub'), findsWidgets);
-    expect(find.byType(FloatingActionButton), findsOneWidget);
-    await t.tap(find.text('رمز جدید'));
+    expect(find.bySemanticsLabel('افزودن'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('افزودن'));
     await t.pumpAndSettle();
     expect(find.text('توکن جدید'), findsOneWidget);
     expect(find.text('کد یک‌بارمصرف جدید'), findsOneWidget);

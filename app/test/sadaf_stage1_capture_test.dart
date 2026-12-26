@@ -38,7 +38,10 @@ void main() {
         style: SadafType.style(
           SadafType.cap,
           FontWeight.w600,
-          color: SadafColor.ink,
+          // Label colour follows swatch luminance: dark swatches
+          // (accent/ink/pos/neg) get the on-colour, light ones ink.
+          // Ink on ink was invisible (owner catch, 2026-12-26).
+          color: c.computeLuminance() < 0.18 ? SadafColor.on : SadafColor.ink,
         ),
       ),
     );

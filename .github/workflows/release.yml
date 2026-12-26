@@ -324,18 +324,16 @@ jobs:
           fi
           sha256sum dist/*
           cat > notes.md <<EOF
-          ## Locket $VERSION — owner beta
+          ## Locket $VERSION — Sadaf redesign
 
-          نسخه بتای لاکت برای تست روی گوشی و ویندوز خودت: هر سه بخش کامل‌اند — **حساب‌ها** (پیامک بانکی، کارت‌ها، گزارش ماهانه)، **دفترچه** (یادداشت، یادآوری، بدهی و چک) و **گاوصندوق** (رمز، توکن و کد یک‌بارمصرف) — با انیمیشن‌های نرم سبک آی‌او‌اس و چیدمان دسکتاپ برای ویندوز.
+          بازطراحی کامل «صدف»: هر پنج بخش با چیدمان و انیمیشن‌های تازه — خانه با هیروی شیشه‌ای و دک توجه، حساب‌ها با کارت‌های کیف‌پولی و فن و مورف، دفترچه سه‌بخشی، گاوصندوق با کدهای یک‌بارمصرف زنده، و ورود با نشان لاکت. اعلان دائمی بی‌صدا در کشوی اعلان‌ها هم در این نسخه هست.
 
-          - **Android (arm64-v8a):** \`Locket-$VERSION-arm64-v8a.apk\` — روی نسخه ۱٫۰٫۴ مستقیم نصب می‌شود و نام برنامه بعد از نصب **Locket** می‌ماند.
+          - **Android (arm64-v8a):** \`Locket-$VERSION-arm64-v8a.apk\` — روی نسخه قبلی مستقیم نصب می‌شود، داده‌ها می‌مانند و نام برنامه بعد از نصب **Locket** است.
           - **Windows portable:** \`Locket.exe\` — تک‌فایل، بدون نصب. چون امضای دیجیتال ندارد، ویندوز هنگام اولین اجرا هشدار نشان می‌دهد؛ این طبیعی است.
 
-          > **همگام‌سازی:** حساب و همگام‌سازی رمزنگاری‌شده ساخته شده، ولی هنوز هیچ حساب یا داده واقعی روی سرور نیست. شروع داده واقعی (ثبت‌نام با کد دعوت + نگه‌داشتن کلید بازیابی) منتظر تصمیم توست؛ برنامه بدون حساب هم کامل و آفلاین کار می‌کند.
-          >
-          > **پشتیبان قدیمی:** هر فایل پشتیبانی که قبل از ۲۵ دسامبر ۲۰۲۵ گرفته شده را مثل خودِ رمز نگه دار یا حذفش کن؛ پشتیبان‌های تازه امن‌اند.
+          > دو بررسی هنوز روی گوشی مالک مانده: اعلان دائمی فقط در کشو باشد و روانی حرکت‌ها. تا تأیید مالک، این دو مورد تمام‌شده حساب نمی‌شوند.
 
-          Owner beta: Accounting (bank SMS, cards, monthly report), Notebook (notes, reminders, debts/checks) and Vault (passwords, tokens, TOTP), iOS-style spring animations, Windows desktop layout. Installs directly over v1.0.4 (same permanent signing); installed name stays **Locket**. \`Locket.exe\` is unsigned, so Windows SmartScreen will warn on first run. Account + device-side encrypted sync are built, but no real account or real data exists on the server yet — starting real-data sync (invite code + recovery key) waits for the owner's go/no-go; the app works fully offline without an account. Treat any backup file made before 2026-12-25 like a password, or delete it.
+          Complete Sadaf UI/UX and motion redesign (Phase 2 Stages 1-11): glass hero Home with priority deck, wallet-fan bank cards with morph, three-segment Notebook, live-TOTP Vault, locket-emblem entry, plus the native persistent shade-only notification (R-079). Installs directly over the previous version (same permanent signing); installed name stays **Locket**. \`Locket.exe\` is unsigned, so Windows SmartScreen will warn on first run. Two checks remain on the owner's phone and are not claimed done: the persistent notification staying shade-only (MIUI may still show an icon) and 60 fps smoothness.
           EOF
           gh release create "$VERSION" \
             --repo "${{ github.repository }}" \

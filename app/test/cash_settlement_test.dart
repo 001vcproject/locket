@@ -304,10 +304,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('بدون تراکنش بانکی ثبت می‌شود'), findsOneWidget);
     // Amount defaults to the next-due amount; add a note, submit.
-    await tester.enterText(
-      find.widgetWithText(TextField, 'توضیح (اختیاری)'),
-      'نقد دادم',
-    );
+    await tester.enterText(find.byType(TextField).at(1), 'نقد دادم');
     await tester.tap(find.text('ثبت تسویه نقدی'));
     await tester.pumpAndSettle();
 
@@ -337,11 +334,12 @@ void main() {
       _app(RemindersPage(database: db, clock: () => now)),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('گزینه‌های یادآوری'));
+    await tester.tap(find.bySemanticsLabel('گزینه‌های یادآوری'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('پرداخت نقدی'));
+    await tester.tap(find.text('نقدی پرداخت شد'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('نقدی پرداخت شد'), findsWidgets);
     await tester.pumpAndSettle();
-    expect(find.textContaining('نقدی پرداخت شد'), findsOneWidget);
     final after = await reminders.get(created.reminder.id);
     expect(after!.isDone, isTrue);
     expect(after.reminder.cashSettledAt, isNotNull);

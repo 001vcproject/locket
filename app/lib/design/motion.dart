@@ -1,0 +1,308 @@
+// Sadaf motion core. Phase 2 Stage 3 (R-092), MOTION.md.
+//
+// One integrator for the whole app: SpringSimulation driven by an
+// unbounded AnimationController. Interruption rule for every
+// gesture: on pointer down stop the simulation, keep the current
+// value, follow the finger 1:1, on release start a new simulation
+// from that value with the finger velocity (see SadafSpringValue).
+//
+// Only transform and opacity animate (no layout work per frame,
+// no blur in motion). Every helper collapses to an instant change
+// under reduce motion (MediaQuery.disableAnimations, which
+// main.dart merges with the Settings toggle and accessible
+// navigation). No motion blocks input: PIN entry, tab changes and
+// copy respond on the first frame.
+import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:material_ui/material_ui.dart';
+
+/// The nine springs of MOTION.md, exact mass/stiffness/damping.
+abstract final class SadafSpring {
+  static const press = SpringDescription(mass: 1, stiffness: 600, damping: 38);
+  static const lens = SpringDescription(mass: 1, stiffness: 380, damping: 30);
+  static const sheet = SpringDescription(mass: 1, stiffness: 320, damping: 32);
+  static const card = SpringDescription(mass: 1, stiffness: 260, damping: 26);
+  static const morph = SpringDescription(mass: 1, stiffness: 300, damping: 31);
+  static const digit = SpringDescription(mass: 1, stiffness: 210, damping: 24);
+  static const deck = SpringDescription(mass: 1, stiffness: 280, damping: 24);
+  static const frost = SpringDescription(mass: 1, stiffness: 180, damping: 26);
+  static const hinge = SpringDescription(
+    mass: 1.1,
+    stiffness: 170,
+    damping: 19,
+  );
+
+  static const all = <String, SpringDescription>{
+    'press': press,
+    'lens': lens,
+    'sheet': sheet,
+    'card': card,
+    'morph': morph,
+    'digit': digit,
+    'deck': deck,
+    'frost': frost,
+    'hinge': hinge,
+  };
+}
+
+/// Gesture thresholds of MOTION.md (logical pixels / px per second).
+abstract final class SadafGesture {
+  static const slop = 8.0;
+  static const sheetDismissPx = 120.0;
+  static const sheetDismissVelocity = 700.0;
+  static const deckPx = 96.0;
+  static const deckVelocity = 700.0;
+  static const rowSwipePx = 96.0;
+  static const pullRefreshPx = 72.0;
+  static const pullResistance = 2.2;
+  static const sheetUpResistance = 4.0;
+  static const cardFanVelocity = 700.0;
+
+  /// Card fan drag: 1.6 px of finger travel per percent open.
+  static const cardFanPxPerPercent = 1.6;
+}
+
+/// Everyday-motion durations of MOTION.md.
+abstract final class SadafEveryday {
+  /// Push page: enter from the left 40px + fade.
+  static const push = Duration(milliseconds: 220);
+  static const pushDistance = 40.0;
+
+  /// Tab change: fade-through only.
+  static const tabFade = Duration(milliseconds: 220);
+
+  /// Segmented thumb.
+  static const segmented = Duration(milliseconds: 380);
+
+  /// Add button hide/show.
+  static const addButton = Duration(milliseconds: 220);
+
+  /// Skeleton shimmer period.
+  static const shimmer = Duration(milliseconds: 1200);
+
+  /// Row pulse before its sheet rises (motion 6).
+  static const rowPulse = Duration(milliseconds: 180);
+}
+
+bool sadafReduceMotion(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context);
+
+/// [duration], or zero under reduce motion.
+Duration sadafDuration(BuildContext context, Duration duration) =>
+    sadafReduceMotion(context) ? Duration.zero : duration;
+
+/// A single spring-driven value with the MOTION.md interruption
+/// rule built in. The owner creates it with a TickerProvider,
+/// calls [animateTo] for programmatic motion, and for gestures:
+/// [stop] on pointer down (value freezes where it is), [jumpTo]
+/// while the finger moves (1:1), [animateTo] with the release
+/// velocity on pointer up. Under reduce motion every call lands
+/// instantly on the target (the reduced variant of every motion).
+class SadafSpringValue extends ChangeNotifier {
+  SadafSpringValue({
+    required TickerProvider vsync,
+    required double initial,
+    this.spring = SadafSpring.card,
+    this.reduceMotion = false,
+  }) : _controller = AnimationController.unbounded(
+         vsync: vsync,
+         value: initial,
+       ) {
+    _controller.addListener(notifyListeners);
+  }
+
+  final AnimationController _controller;
+  SpringDescription spring;
+  bool reduceMotion;
+
+  double get value => _controller.value;
+  double get velocity => _controller.velocity;
+  bool get isAnimating => _controller.isAnimating;
+
+  /// Spring from the current value (and current velocity unless
+  /// [velocity] is given, e.g. the finger's release velocity).
+  void animateTo(double target, {SpringDescription? spring, double? velocity}) {
+    if (reduceMotion) {
+      jumpTo(target);
+      return;
+    }
+    _controller.animateWith(
+      SpringSimulation(
+        spring ?? this.spring,
+        _controller.value,
+        target,
+        velocity ?? _controller.velocity,
+        // MOTION.md rest condition: |x-target| < .05, |v| < .05.
+        tolerance: const Tolerance(distance: 0.05, velocity: 0.05),
+      ),
+    );
+  }
+
+  /// Pointer down: stop the simulation, keep the current value.
+  void stop() => _controller.stop();
+
+  /// Finger following / reduced motion: set the value directly.
+  void jumpTo(double value) {
+    _controller.stop();
+    _controller.value = value;
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(notifyListeners);
+    _controller.dispose();
+    super.dispose();
+  }
+}
+
+/// Haptic ticks of MOTION.md. No-ops on Windows by platform.
+abstract final class SadafHaptic {
+  static void tick() => HapticFeedback.selectionClick();
+  static void tap() => HapticFeedback.lightImpact();
+  static void success() => HapticFeedback.mediumImpact();
+}
+
+/// Push transition (everyday motion): the incoming page enters
+/// from the left 40px and fades in over 220ms; popping reverses
+/// it (leaves toward the right). Transform/opacity only. The
+/// page paints its own ambient background, so nothing ghosts
+/// through (R-067). Reduced: instant.
+class SadafPageTransitions extends PageTransitionsBuilder {
+  const SadafPageTransitions();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (sadafReduceMotion(context)) return child;
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return AnimatedBuilder(
+      animation: curved,
+      builder: (context, child) {
+        final t = curved.value;
+        return Transform.translate(
+          offset: Offset(-SadafEveryday.pushDistance * (1 - t), 0),
+          child: Opacity(opacity: t.clamp(0, 1), child: child),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
+/// A page route with the Sadaf push transition, for call sites
+/// that build their own route instead of using the theme.
+class SadafPageRoute<T> extends MaterialPageRoute<T> {
+  SadafPageRoute({required super.builder, super.settings});
+
+  @override
+  Duration get transitionDuration => SadafEveryday.push;
+
+  @override
+  Duration get reverseTransitionDuration => SadafEveryday.push;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => const SadafPageTransitions().buildTransitions(
+    this,
+    context,
+    animation,
+    secondaryAnimation,
+    child,
+  );
+}
+
+/// Global rect of [context]'s render box, for morph sources.
+Rect? sadafRectOf(BuildContext? context) {
+  final box = context?.findRenderObject() as RenderBox?;
+  if (box == null || !box.hasSize) return null;
+  return box.localToGlobal(Offset.zero) & box.size;
+}
+
+/// Add morph (MOTION.md row 8): the source rectangle (add
+/// button) interpolates left/top/width/height/radius to full
+/// screen with the morph spring shape, then content fades in
+/// over 160 ms. Reverse shrinks back to the source. Reduced
+/// motion: cut (instant), per MOTION.md.
+class SadafAddMorphRoute<T> extends PageRouteBuilder<T> {
+  SadafAddMorphRoute({required WidgetBuilder builder, this.sourceRect})
+    : super(
+        pageBuilder: (context, _, _) => builder(context),
+        transitionDuration: const Duration(milliseconds: 460),
+        reverseTransitionDuration: const Duration(milliseconds: 380),
+        transitionsBuilder: (context, animation, _, child) {
+          if (sadafReduceMotion(context)) return child;
+          final size = MediaQuery.sizeOf(context);
+          final full = Offset.zero & size;
+          final source =
+              sourceRect ?? Rect.fromLTWH(20, size.height - 164, 64, 64);
+          // Morph spring (300/31) shape approximated on the
+          // route clock: fast start, soft settle, no overshoot
+          // past full screen.
+          final morph = CurvedAnimation(
+            parent: animation,
+            curve: const Cubic(0.33, 0.0, 0.2, 1.0),
+            reverseCurve: const Cubic(0.55, 0.0, 0.85, 0.4),
+          );
+          return AnimatedBuilder(
+            animation: morph,
+            builder: (context, _) {
+              final t = morph.value.clamp(0.0, 1.0);
+              final rect = Rect.lerp(source, full, t)!;
+              final radius = (source.shortestSide / 2) * (1 - t);
+              // Content fades in over the last 160 ms.
+              final fade = ((t - 0.65) / 0.35).clamp(0.0, 1.0);
+              return Stack(
+                children: [
+                  Positioned.fromRect(
+                    rect: rect,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(radius),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Accent source surface, fading out as
+                          // the page surface takes over.
+                          ColoredBox(
+                            color: Color.lerp(
+                              const Color(0xFF2148C9),
+                              const Color(0xFFEEF1F8),
+                              t,
+                            )!.withValues(alpha: 1 - fade * 0.5),
+                          ),
+                          // Page always lays out at full size;
+                          // the morph rect only clips it, so no
+                          // row overflows mid-animation.
+                          OverflowBox(
+                            alignment: Alignment.topLeft,
+                            minWidth: size.width,
+                            maxWidth: size.width,
+                            minHeight: size.height,
+                            maxHeight: size.height,
+                            child: Opacity(opacity: fade, child: child),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+
+  final Rect? sourceRect;
+}

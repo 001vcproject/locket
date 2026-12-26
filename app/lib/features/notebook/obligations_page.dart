@@ -1,27 +1,48 @@
+// Debts, installments and checks, Sadaf Stage 6 (R-092,
+// N10-N14): list with filters and per-person net totals,
+// detail with the remaining hero, installment schedule and
+// recorded payments, cash-settlement and delete sheets, and
+// the editor. UI only: every service call, validation and
+// Persian message from the previous page is preserved.
+// Amounts are integer Toman in the UI, exact Rial in storage;
+// the global hide-amounts setting turns figures into dots.
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/database.dart';
 import '../../core/jalali.dart';
 import '../../core/money.dart';
 import '../../core/settings.dart';
-import '../../core/theme.dart';
-import '../../ui/components.dart';
+import '../../design/accounting_ui.dart';
+import '../../design/components.dart';
+import '../../design/figure.dart';
+import '../../design/jalali_picker_sheet.dart';
+import '../../design/motion.dart';
+import '../../design/states.dart';
+import '../../design/surfaces.dart';
+import '../../design/toast.dart';
+import '../../design/tokens.dart';
 import 'link_suggestions_ui.dart';
 import 'obligations.dart';
 import 'reminders.dart';
 import 'transaction_linking.dart';
 
-/// Debts, installments and checks (step 6.3): list with filters,
-/// remaining totals and per-person net positions, detail with
-/// the installment schedule and recorded payments, and an
-/// editor. Amounts are integer Toman in the UI, exact Rial in
-/// storage; the eye toggle hides every amount.
+/// N10 list. Standalone it owns its header and add button;
+/// [embedded] (Notebook segment, N01) hides both because the
+/// segment provides them, and the body adapts to a bounded
+/// (scrolls itself) or unbounded (parent scrolls) parent.
 class ObligationsPage extends StatefulWidget {
-  const ObligationsPage({super.key, this.database, this.scheduler, this.clock});
+  const ObligationsPage({
+    super.key,
+    this.database,
+    this.scheduler,
+    this.clock,
+    this.embedded = false,
+  });
 
   final LocketDatabase? database;
   final ReminderScheduler? scheduler;
   final DateTime Function()? clock;
+  final bool embedded;
 
   @override
   State<ObligationsPage> createState() => _ObligationsPageState();
@@ -31,6 +52,17 @@ IconData obligationKindIcon(ObligationKind kind) => switch (kind) {
   ObligationKind.debt => Icons.people_outline,
   ObligationKind.installment => Icons.receipt_long_outlined,
   ObligationKind.check => Icons.description_outlined,
+};
+
+String _jalaliLabel(JalaliDate date) =>
+    '\u200f${toPersianDigits('${date.day}')} ${date.monthName} '
+    '${toPersianDigits('${date.year}')}';
+
+SadafTone _statusTone(ObligationStatus status) => switch (status) {
+  ObligationStatus.overdue || ObligationStatus.bounced => SadafTone.neg,
+  ObligationStatus.partial => SadafTone.warn,
+  ObligationStatus.settled || ObligationStatus.returned => SadafTone.normal,
+  ObligationStatus.open => SadafTone.pos,
 };
 
 class _ObligationsPageState extends State<ObligationsPage> {
@@ -43,6 +75,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
     netRial: 0,
   );
   bool _loading = true;
+  bool _failed = false;
 
   ObligationsService? get _service => widget.database == null
       ? null
@@ -58,29 +91,44 @@ class _ObligationsPageState extends State<ObligationsPage> {
     _reload();
   }
 
+  @override
+  void didUpdateWidget(ObligationsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.database != widget.database) _reload();
+  }
+
   Future<void> _reload() async {
     final service = _service;
     if (service == null) {
       if (mounted) setState(() => _loading = false);
       return;
     }
-    final entries = await service.list(filter: _filter);
-    final totals = await service.totals();
-    final people = await service.perPersonTotals();
-    if (!mounted) return;
-    setState(() {
-      _entries = entries;
-      _totals = totals;
-      _people = people;
-      _loading = false;
-    });
+    try {
+      final entries = await service.list(filter: _filter);
+      final totals = await service.totals();
+      final people = await service.perPersonTotals();
+      if (!mounted) return;
+      setState(() {
+        _entries = entries;
+        _totals = totals;
+        _people = people;
+        _loading = false;
+        _failed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
   }
 
   Future<void> _openEditor(ObligationEntry? entry) async {
     final service = _service;
     if (service == null) return;
     final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
+      SadafPageRoute<bool>(
         builder: (_) => ObligationEditorPage(
           service: service,
           entry: entry,
@@ -95,7 +143,7 @@ class _ObligationsPageState extends State<ObligationsPage> {
     final service = _service;
     if (service == null) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
+      SadafPageRoute<void>(
         builder: (_) => ObligationDetailPage(
           service: service,
           obligationId: entry.obligation.id,
@@ -108,133 +156,170 @@ class _ObligationsPageState extends State<ObligationsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final service = _service;
-    return LocketWideCap(
-      child: Scaffold(
-        appBar: AppBar(title: const Text('بدهی‌ها و چک‌ها')),
-        body: ValueListenableBuilder<bool>(
-          valueListenable: hideAmountsSetting,
-          builder: (context, hidden, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-            children: [
-              _summaryCard(hidden),
-              const SizedBox(height: LocketSpace.x4),
-              Wrap(
-                spacing: LocketSpace.x2,
-                runSpacing: LocketSpace.x2,
-                children: [
-                  for (final filter in ObligationFilter.values)
-                    ChoiceChip(
-                      label: Text(filter.label),
-                      selected: _filter == filter,
-                      onSelected: (_) {
-                        setState(() => _filter = filter);
-                        _reload();
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: LocketSpace.x4),
-              if (_loading)
-                const LocketSkeleton(height: 96)
-              else if (_entries.isEmpty)
-                const LocketEmptyState(
-                  icon: Icons.receipt_long_outlined,
-                  message:
-                      'هنوز بدهی، قسط یا چکی ثبت نشده است. با دکمه '
-                      'زیر اولین مورد را اضافه کن تا مانده و '
-                      'سررسیدش را دنبال کنم.',
-                )
-              else
-                for (final entry in _entries) ...[
-                  _entryCard(entry, hidden),
-                  const SizedBox(height: LocketSpace.x3),
-                ],
-              if (_people.isNotEmpty) ...[
-                const SizedBox(height: LocketSpace.x2),
-                const Text(
-                  'حساب هر شخص',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: LocketSpace.x3),
-                LocketCard(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < _people.length; i++) ...[
-                        if (i > 0) const Divider(height: 1, indent: 16),
-                        _personRow(_people[i], hidden),
-                      ],
-                    ],
+    return ValueListenableBuilder<bool>(
+      valueListenable: hideAmountsSetting,
+      builder: (context, hidden, _) {
+        final children = _children(hidden);
+        if (widget.embedded) {
+          // No own padding: the Notebook segment already pads
+          // its column (mirrors RemindersPage.embedded).
+          return LayoutBuilder(
+            builder: (context, constraints) => constraints.hasBoundedHeight
+                ? ListView(
+                    padding: const EdgeInsets.only(bottom: 24),
+                    children: children,
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: children,
                   ),
-                ),
-              ],
-              const SizedBox(height: LocketSpace.x4),
-              LocketButton(
-                label: 'مورد جدید',
-                onPressed: service == null ? null : () => _openEditor(null),
-              ),
-            ],
+          );
+        }
+        return Scaffold(
+          backgroundColor: Colors.transparent,
+          floatingActionButton: SadafAddButton(
+            label: 'مورد جدید',
+            onTap: _service == null ? null : () => _openEditor(null),
           ),
-        ),
-      ),
+          body: SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                  children: [
+                    SadafHeader(
+                      title: 'بدهی‌ها و چک‌ها',
+                      onBack: () => Navigator.of(context).maybePop(),
+                    ),
+                    const SizedBox(height: SadafSpace.s4),
+                    ...children,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
-  Widget _summaryCard(bool hidden) {
-    Widget row(String label, int rial, {bool bold = false}) => Row(
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-            ),
-          ),
-        ),
-        TomanText(
-          rial,
-          hidden: hidden,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            color: bold && rial < 0 ? LocketColors.danger : null,
-          ),
-        ),
-      ],
-    );
-    return LocketCard(
-      child: Column(
+  List<Widget> _children(bool hidden) {
+    if (_loading) return const [SadafSkeleton(bars: 3)];
+    if (_failed) return [SadafErrorState(onRetry: _reload)];
+    return [
+      Wrap(
+        spacing: SadafSpace.s2,
+        runSpacing: SadafSpace.s2,
         children: [
-          row('بدهی من', _totals.iOweRial),
-          const Divider(height: LocketSpace.x5),
-          row('طلب من', _totals.owedToMeRial),
-          const Divider(height: LocketSpace.x5),
-          row(
-            _totals.netRial >= 0 ? 'خالص طلب' : 'خالص بدهی',
-            _totals.netRial.abs(),
-            bold: true,
-          ),
+          for (final filter in ObligationFilter.values)
+            SadafChip(
+              label: filter.label,
+              selected: _filter == filter,
+              onTap: () {
+                setState(() => _filter = filter);
+                _reload();
+              },
+            ),
         ],
       ),
+      const SizedBox(height: SadafSpace.s4),
+      if (_entries.isEmpty)
+        SadafEmptyState(
+          icon: Icons.receipt_long_outlined,
+          message: _filter == ObligationFilter.all
+              ? 'هنوز بدهی، قسط یا چکی ثبت نشده است. با دکمه '
+                    'زیر اولین مورد را اضافه کن تا مانده و '
+                    'سررسیدش را دنبال کنم.'
+              : 'موردی در این دسته نیست.',
+          actionLabel: _filter == ObligationFilter.all ? 'مورد جدید' : null,
+          onAction: _service == null ? null : () => _openEditor(null),
+        )
+      else
+        SadafList(
+          children: [for (final entry in _entries) _entryRow(entry, hidden)],
+        ),
+      if (_people.isNotEmpty) ...[
+        const SadafSectionTitle('حساب هر شخص'),
+        SadafList(
+          children: [for (final person in _people) _personRow(person, hidden)],
+        ),
+      ],
+      if (_entries.isNotEmpty || _people.isNotEmpty) ...[
+        const SizedBox(height: SadafSpace.s5),
+        _overallLine(hidden),
+      ],
+    ];
+  }
+
+  /// Prototype N10 closing line, from the same totals the old
+  /// summary card showed; the gross figures stay as a caption.
+  Widget _overallLine(bool hidden) {
+    final net = _totals.netRial;
+    String figure(int rial) => hidden ? '••••••' : formatToman(rial.abs());
+    final headline = net == 0
+        ? 'حساب‌ها صاف است'
+        : net < 0
+        ? 'در مجموع بدهکارم: ${figure(net)} تومان'
+        : 'در مجموع طلبکارم: ${figure(net)} تومان';
+    return Column(
+      children: [
+        Text(
+          headline,
+          textAlign: TextAlign.center,
+          style: sadafText(
+            SadafType.body,
+            FontWeight.w700,
+            net < 0 ? SadafColor.neg : SadafColor.ink,
+          ),
+        ),
+        const SizedBox(height: SadafSpace.s1),
+        Text(
+          'بدهی من ${figure(_totals.iOweRial)} تومان · '
+          'طلب من ${figure(_totals.owedToMeRial)} تومان',
+          textAlign: TextAlign.center,
+          style: sadafText(SadafType.cap, FontWeight.w500, SadafColor.ink2),
+        ),
+      ],
     );
   }
 
   Widget _personRow(PersonTotals person, bool hidden) {
     final net = person.netRial;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(
+        horizontal: SadafSpace.s4,
+        vertical: SadafSpace.s3,
+      ),
       child: Row(
         children: [
-          LocketIconChip(icon: Icons.person_outline, size: 36),
-          const SizedBox(width: LocketSpace.x3),
+          Container(
+            width: SadafSize.icoBox,
+            height: SadafSize.icoBox,
+            decoration: const BoxDecoration(
+              color: SadafColor.accentSoft,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              person.personName.isEmpty ? '؟' : person.personName[0],
+              style: sadafText(
+                SadafType.body,
+                FontWeight.w700,
+                SadafColor.accentText,
+              ),
+            ),
+          ),
+          const SizedBox(width: SadafSpace.s3),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   person.personName,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: sadafText(SadafType.body, FontWeight.w700),
                 ),
                 Text(
                   net > 0
@@ -242,93 +327,131 @@ class _ObligationsPageState extends State<ObligationsPage> {
                       : net < 0
                       ? 'در مجموع بدهکارم'
                       : 'حسابمان صاف است',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: LocketColors.textSecondary,
+                  style: sadafText(
+                    SadafType.cap,
+                    FontWeight.w500,
+                    SadafColor.ink2,
                   ),
                 ),
               ],
             ),
           ),
-          TomanText(
-            net.abs(),
+          SadafAmount(
+            rial: net.abs(),
             hidden: hidden,
-            style: const TextStyle(fontWeight: FontWeight.w700),
+            color: net > 0
+                ? SadafColor.pos
+                : net < 0
+                ? SadafColor.neg
+                : SadafColor.ink,
           ),
         ],
       ),
     );
   }
 
-  Widget _entryCard(ObligationEntry entry, bool hidden) {
+  Widget _entryRow(ObligationEntry entry, bool hidden) {
     final status = entry.status;
-    final danger =
-        status == ObligationStatus.overdue ||
-        status == ObligationStatus.bounced;
     final settled = entry.isSettled;
-    return LocketCard(
-      onTap: () => _openDetail(entry),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          LocketIconChip(
-            icon: obligationKindIcon(entry.kind),
-            color: danger
-                ? LocketColors.danger
-                : settled
-                ? LocketColors.textSecondary
-                : LocketColors.accent,
+    final tone = _statusTone(status);
+    final (iconBg, iconFg) = switch (tone) {
+      SadafTone.neg => (SadafColor.negSoft, SadafColor.neg),
+      SadafTone.warn => (SadafColor.warnSoft, SadafColor.warn),
+      SadafTone.pos => (SadafColor.posSoft, SadafColor.pos),
+      SadafTone.normal => (SadafColor.accentSoft, SadafColor.accentText),
+    };
+    return Semantics(
+      button: true,
+      label: entry.obligation.title,
+      child: InkWell(
+        onTap: () => _openDetail(entry),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: SadafSpace.s4,
+            vertical: SadafSpace.s3,
           ),
-          const SizedBox(width: LocketSpace.x3),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  entry.obligation.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    decoration: settled ? TextDecoration.lineThrough : null,
-                    color: settled ? LocketColors.textSecondary : null,
-                  ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: SadafSize.icoBox,
+                height: SadafSize.icoBox,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(SadafRadius.md),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  hidden ? entry.subtitleWithoutAmount : entry.subtitle,
-                  style: TextStyle(
-                    color: danger
-                        ? LocketColors.danger
-                        : LocketColors.textSecondary,
-                  ),
+                child: Icon(
+                  obligationKindIcon(entry.kind),
+                  size: SadafSize.icon,
+                  color: iconFg,
                 ),
-                if (!settled && entry.paidRial > 0) ...[
-                  const SizedBox(height: LocketSpace.x2),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(LocketRadius.full),
-                    child: LinearProgressIndicator(
-                      value: entry.totalRial == 0
-                          ? 0
-                          : entry.paidRial / entry.totalRial,
-                      minHeight: 6,
+              ),
+              const SizedBox(width: SadafSpace.s3),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      entry.obligation.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          sadafText(
+                            SadafType.body,
+                            FontWeight.w700,
+                            settled ? SadafColor.ink2 : SadafColor.ink,
+                          ).copyWith(
+                            decoration: settled
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
                     ),
-                  ),
-                ],
-              ],
-            ),
+                    Text(
+                      entry.subtitleWithoutAmount,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: sadafText(
+                        SadafType.cap,
+                        FontWeight.w500,
+                        tone == SadafTone.neg
+                            ? SadafColor.neg
+                            : SadafColor.ink2,
+                      ),
+                    ),
+                    if (!settled && entry.paidRial > 0) ...[
+                      const SizedBox(height: SadafSpace.s2),
+                      _progress(entry),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: SadafSpace.s2),
+              if (settled)
+                SadafTag(label: status.label)
+              else
+                SadafAmount(rial: entry.remainingRial, hidden: hidden),
+              const Icon(Icons.chevron_right, size: 20, color: SadafColor.ink2),
+            ],
           ),
-          const Icon(Icons.chevron_right),
-        ],
+        ),
       ),
     );
   }
 }
 
-/// Detail: amounts, schedule (installments), recorded payments,
-/// record-payment sheet, check bounced/returned marks, edit and
-/// delete.
+Widget _progress(ObligationEntry entry) => ClipRRect(
+  borderRadius: BorderRadius.circular(SadafRadius.pill),
+  child: LinearProgressIndicator(
+    value: entry.totalRial == 0 ? 0 : entry.paidRial / entry.totalRial,
+    minHeight: 6,
+    backgroundColor: SadafColor.track,
+    color: SadafColor.accent,
+  ),
+);
+
+/// N11 detail: remaining hero, link suggestions, installment
+/// schedule, recorded payments with undo, cash settlement,
+/// manual link, check bounce marks, edit and delete.
 class ObligationDetailPage extends StatefulWidget {
   const ObligationDetailPage({
     super.key,
@@ -349,6 +472,7 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
   ObligationEntry? _entry;
   List<LinkSuggestion> _suggestions = const [];
   bool _loading = true;
+  bool _failed = false;
 
   TransactionLinkingService get _linking => TransactionLinkingService(
     widget.service.db,
@@ -362,17 +486,28 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
   }
 
   Future<void> _reload() async {
-    final entry = await widget.service.get(widget.obligationId);
-    final suggestions = entry == null || entry.isSettled || entry.isReturned
-        ? const <LinkSuggestion>[]
-        : await _linking.suggestions(obligationId: widget.obligationId);
-    if (!mounted) return;
-    setState(() {
-      _entry = entry;
-      _suggestions = suggestions;
-      _loading = false;
-    });
+    try {
+      final entry = await widget.service.get(widget.obligationId);
+      final suggestions = entry == null || entry.isSettled || entry.isReturned
+          ? const <LinkSuggestion>[]
+          : await _linking.suggestions(obligationId: widget.obligationId);
+      if (!mounted) return;
+      setState(() {
+        _entry = entry;
+        _suggestions = suggestions;
+        _loading = false;
+        _failed = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
   }
+
+  void _toast(String message) => showSadafToast(context, message: message);
 
   /// Manual link (step 6.4): pick a bank transaction, see the
   /// effect on the remaining amount, then confirm. Different
@@ -396,106 +531,121 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
     if (!ok || !mounted) return;
     try {
       await _linking.linkObligation(txId, entry.obligation.id);
-      if (mounted) _snack('پیوند ثبت شد');
+      if (mounted) {
+        showSadafSuccess(
+          context,
+          label: 'پیوند ثبت شد',
+          kind: SadafSuccessKind.chain,
+        );
+      }
     } on StateError {
-      if (mounted) _snack('این تراکنش قبلاً پیوند خورده است');
+      if (mounted) _toast('این تراکنش قبلاً پیوند خورده است');
     } on ArgumentError {
-      if (mounted) _snack('جهت این تراکنش با این مورد نمی‌خواند');
+      if (mounted) _toast('جهت این تراکنش با این مورد نمی‌خواند');
     }
     await _reload();
   }
 
-  void _snack(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  /// Cash settlement (step 6.5, R-046): full or partial, with
-  /// a Jalali payment date and optional note. Clearly labelled
-  /// نقدی; no bank transaction is created.
+  /// Cash settlement (step 6.5, R-046, N13): the typed amount
+  /// is kept exactly (owner decision) — partial payments are
+  /// allowed and the remainder stays open; validation errors
+  /// keep the sheet open with the typed text untouched. No
+  /// bank transaction is created, so bank balances do not
+  /// change.
   Future<void> _recordPayment(ObligationEntry entry) async {
     final amountController = TextEditingController(
-      text: '${rialToToman(entry.nextDueRial)}',
+      text: toPersianDigits('${rialToToman(entry.nextDueRial)}'),
     );
     final noteController = TextEditingController();
     var paidDate = jalaliMonthOf(entry.nowUtc);
-    final confirmed = await showLocketSheet<bool>(
+    String? amountError;
+    final confirmed = await showSadafSheet<bool>(
       context,
+      semanticLabel: 'تسویه نقدی',
       child: StatefulBuilder(
-        builder: (context, setSheetState) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              16,
-              16,
-              24 + MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'تسویه نقدی',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        builder: (context, setSheetState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            SadafSpace.s5,
+            0,
+            SadafSpace.s5,
+            SadafSpace.s6 + MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'تسویه نقدی',
+                style: sadafText(SadafType.title, FontWeight.w800),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              Text(
+                'مانده: '
+                '${hideAmountsSetting.value ? '••••••' : formatToman(entry.remainingRial)} '
+                'تومان. پرداخت جزئی هم می‌شود؛ مانده باز می‌ماند. '
+                'بدون تراکنش بانکی ثبت می‌شود و موجودی بانک‌ها '
+                'تغییر نمی‌کند.',
+                style: sadafText(
+                  SadafType.sm,
+                  FontWeight.w500,
+                  SadafColor.ink2,
                 ),
-                const SizedBox(height: LocketSpace.x2),
-                Text(
-                  'مانده: ${formatToman(entry.remainingRial)} تومان. '
-                  'پرداخت جزئی هم می‌شود؛ مانده باز می‌ماند. '
-                  'بدون تراکنش بانکی ثبت می‌شود و موجودی بانک‌ها '
-                  'تغییر نمی‌کند.',
-                  style: const TextStyle(color: LocketColors.textSecondary),
-                ),
-                const SizedBox(height: LocketSpace.x3),
-                TextField(
-                  controller: amountController,
-                  keyboardType: TextInputType.number,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: 'مبلغ پرداختی به تومان',
-                  ),
-                ),
-                const SizedBox(height: LocketSpace.x3),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.calendar_month_outlined),
-                  label: Text(
-                    'تاریخ پرداخت: '
-                    '${toPersianDigits('${paidDate.day}')} '
-                    '${paidDate.monthName} '
-                    '${toPersianDigits('${paidDate.year}')}',
-                  ),
-                  onPressed: () async {
-                    final picked = await showJalaliDateSheet(context, paidDate);
-                    if (picked != null) {
-                      setSheetState(() => paidDate = picked);
-                    }
-                  },
-                ),
-                const SizedBox(height: LocketSpace.x3),
-                TextField(
-                  controller: noteController,
-                  decoration: const InputDecoration(
-                    labelText: 'توضیح (اختیاری)',
-                  ),
-                ),
-                const SizedBox(height: LocketSpace.x4),
-                LocketButton(
-                  label: 'ثبت تسویه نقدی',
-                  onPressed: () => Navigator.of(context).pop(true),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: SadafSpace.s4),
+              SadafField(
+                label: 'مبلغ پرداختی به تومان',
+                controller: amountController,
+                keyboardType: TextInputType.number,
+                error: amountError,
+                onChanged: (_) {
+                  if (amountError != null) {
+                    setSheetState(() => amountError = null);
+                  }
+                },
+              ),
+              const SizedBox(height: SadafSpace.s3),
+              _dateRow(
+                label: 'تاریخ پرداخت',
+                value: _jalaliLabel(paidDate),
+                onTap: () async {
+                  final picked = await showJalaliPickerSheet(
+                    context,
+                    initial: paidDate,
+                  );
+                  if (picked != null) {
+                    setSheetState(() => paidDate = picked);
+                  }
+                },
+              ),
+              const SizedBox(height: SadafSpace.s3),
+              SadafField(label: 'توضیح (اختیاری)', controller: noteController),
+              const SizedBox(height: SadafSpace.s4),
+              SadafButton(
+                label: 'ثبت تسویه نقدی',
+                onTap: () {
+                  final amount = parsePersianNumber(amountController.text);
+                  if (amount == null) {
+                    setSheetState(() => amountError = 'مبلغ را درست وارد کن');
+                    return;
+                  }
+                  if (amount <= 0 || amount * 10 > entry.remainingRial) {
+                    setSheetState(
+                      () => amountError =
+                          'مبلغ باید مثبت و حداکثر به اندازه مانده باشد',
+                    );
+                    return;
+                  }
+                  Navigator.of(context).pop(true);
+                },
+              ),
+            ],
           ),
         ),
       ),
     );
     if (confirmed != true) return;
     final amount = parsePersianNumber(amountController.text);
-    if (amount == null) {
-      if (mounted) _snack('مبلغ را درست وارد کن');
-      return;
-    }
+    if (amount == null) return;
     try {
       await widget.service.recordCashPayment(
         entry.obligation.id,
@@ -506,34 +656,66 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
             .subtract(tehranOffset),
         note: noteController.text,
       );
-      if (mounted) _snack('تسویه نقدی ثبت شد');
+      if (mounted) {
+        showSadafSuccess(
+          context,
+          label: 'تسویه نقدی ثبت شد',
+          kind: SadafSuccessKind.coin,
+        );
+      }
     } on ArgumentError {
       if (mounted) {
-        _snack('مبلغ باید مثبت و حداکثر به اندازه مانده باشد');
+        _toast('مبلغ باید مثبت و حداکثر به اندازه مانده باشد');
       }
     }
     await _reload();
   }
 
+  /// N14 delete sheet (was a dialog).
   Future<void> _confirmDelete(ObligationEntry entry) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('حذف این مورد؟'),
-        content: Text('«${entry.obligation.title}» و پرداخت‌هایش حذف می‌شوند.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('انصراف'),
+    final ok = await showSadafSheet<bool>(
+      context,
+      semanticLabel: 'حذف این مورد؟',
+      child: Builder(
+        builder: (context) => Padding(
+          padding: const EdgeInsets.fromLTRB(
+            SadafSpace.s5,
+            0,
+            SadafSpace.s5,
+            SadafSpace.s6,
           ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text(
-              'حذف',
-              style: TextStyle(color: LocketColors.danger),
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'حذف این مورد؟',
+                style: sadafText(SadafType.title, FontWeight.w800),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              Text(
+                '«${entry.obligation.title}» و پرداخت‌هایش حذف می‌شوند.',
+                style: sadafText(
+                  SadafType.sm,
+                  FontWeight.w500,
+                  SadafColor.ink2,
+                ),
+              ),
+              const SizedBox(height: SadafSpace.s4),
+              SadafButton(
+                label: 'حذف',
+                kind: SadafButtonKind.danger,
+                onTap: () => Navigator.of(context).pop(true),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              SadafButton(
+                label: 'انصراف',
+                kind: SadafButtonKind.text,
+                onTap: () => Navigator.of(context).pop(false),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
     if (ok == true) {
@@ -545,252 +727,249 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
   @override
   Widget build(BuildContext context) {
     final entry = _entry;
-    return LocketWideCap(
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(entry?.obligation.title ?? 'جزئیات'),
-          actions: [
-            if (entry != null) ...[
-              IconButton(
-                tooltip: 'ویرایش',
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: () async {
-                  final saved = await Navigator.of(context).push<bool>(
-                    MaterialPageRoute<bool>(
-                      builder: (_) => ObligationEditorPage(
-                        service: widget.service,
-                        entry: entry,
-                        clock: widget.clock,
-                      ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: hideAmountsSetting,
+      builder: (context, hidden, _) => SadafPage(
+        title: entry?.obligation.title ?? 'جزئیات',
+        caption: entry?.kindLabel,
+        actions: [
+          if (entry != null) ...[
+            SadafIconButton(
+              icon: Icons.edit_outlined,
+              label: 'ویرایش',
+              glass: true,
+              onTap: () async {
+                final saved = await Navigator.of(context).push<bool>(
+                  SadafPageRoute<bool>(
+                    builder: (_) => ObligationEditorPage(
+                      service: widget.service,
+                      entry: entry,
+                      clock: widget.clock,
                     ),
-                  );
-                  if (saved == true) await _reload();
-                },
-              ),
-              IconButton(
-                tooltip: 'حذف',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: () => _confirmDelete(entry),
-              ),
-            ],
+                  ),
+                );
+                if (saved == true) await _reload();
+              },
+            ),
+            const SizedBox(width: SadafSpace.s2),
+            SadafIconButton(
+              icon: Icons.delete_outline,
+              label: 'حذف',
+              glass: true,
+              onTap: () => _confirmDelete(entry),
+            ),
           ],
-        ),
-        body: ValueListenableBuilder<bool>(
-          valueListenable: hideAmountsSetting,
-          builder: (context, hidden, _) {
-            if (_loading) {
-              return const Padding(
-                padding: EdgeInsets.all(16),
-                child: LocketSkeleton(height: 96),
-              );
-            }
-            if (entry == null) {
-              return const LocketEmptyState(
-                icon: Icons.receipt_long_outlined,
-                message: 'این مورد پیدا نشد.',
-              );
-            }
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-              children: [
-                _amountCard(entry, hidden),
-                if (entry.kind == ObligationKind.check && !entry.isSettled) ...[
-                  const SizedBox(height: LocketSpace.x3),
-                  Wrap(
-                    spacing: LocketSpace.x2,
-                    runSpacing: LocketSpace.x2,
-                    children: [
-                      if (!entry.isBounced)
-                        ChoiceChip(
-                          label: const Text('برگشت خورد'),
-                          selected: false,
-                          onSelected: (_) async {
-                            await widget.service.setCheckStatus(
-                              entry.obligation.id,
-                              'bounced',
-                            );
-                            await _reload();
-                          },
-                        ),
-                      if (!entry.isReturned)
-                        ChoiceChip(
-                          label: const Text('برگشت داده شد'),
-                          selected: false,
-                          onSelected: (_) async {
-                            await widget.service.setCheckStatus(
-                              entry.obligation.id,
-                              'returned',
-                            );
-                            await _reload();
-                          },
-                        ),
-                      if (entry.isBounced || entry.isReturned)
-                        ChoiceChip(
-                          label: const Text('رفع برگشت'),
-                          selected: false,
-                          onSelected: (_) async {
-                            await widget.service.setCheckStatus(
-                              entry.obligation.id,
-                              null,
-                            );
-                            await _reload();
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-                if (_suggestions.isNotEmpty) ...[
-                  const SizedBox(height: LocketSpace.x5),
-                  const Text(
-                    'پیشنهاد پیوند',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: LocketSpace.x3),
-                  for (final suggestion in _suggestions) ...[
-                    LinkSuggestionCard(
-                      suggestion: suggestion,
-                      onConfirm: () async {
-                        await _linking.confirm(suggestion);
-                        if (mounted) _snack('پیوند ثبت شد');
-                        await _reload();
-                      },
-                      onReject: () async {
-                        await _linking.reject(suggestion);
-                        await _reload();
-                      },
-                    ),
-                    const SizedBox(height: LocketSpace.x3),
-                  ],
-                ],
-                if (entry.schedule.isNotEmpty) ...[
-                  const SizedBox(height: LocketSpace.x5),
-                  const Text(
-                    'جدول اقساط',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: LocketSpace.x3),
-                  LocketCard(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < entry.schedule.length; i++) ...[
-                          if (i > 0) const Divider(height: 1, indent: 16),
-                          _slotRow(entry, entry.schedule[i], hidden),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: LocketSpace.x5),
-                const Text(
-                  'پرداخت‌های ثبت‌شده',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: LocketSpace.x3),
-                if (entry.payments.isEmpty)
-                  const Text(
-                    'هنوز پرداختی ثبت نشده است.',
-                    style: TextStyle(color: LocketColors.textSecondary),
-                  )
-                else
-                  LocketCard(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < entry.payments.length; i++) ...[
-                          if (i > 0) const Divider(height: 1, indent: 16),
-                          _paymentRow(entry.payments[i], hidden),
-                        ],
-                      ],
-                    ),
-                  ),
-                if (!entry.isSettled && !entry.isReturned) ...[
-                  const SizedBox(height: LocketSpace.x4),
-                  LocketButton(
-                    label: 'تسویه نقدی',
-                    onPressed: () => _recordPayment(entry),
-                  ),
-                  const SizedBox(height: LocketSpace.x3),
-                  LocketButton(
-                    label: 'پیوند با تراکنش بانکی',
-                    kind: LocketButtonKind.secondary,
-                    onPressed: () => _manualLink(entry),
-                  ),
-                ],
-              ],
-            );
-          },
-        ),
+        ],
+        children: [
+          if (_loading)
+            const SadafSkeleton(bars: 3)
+          else if (_failed)
+            SadafErrorState(onRetry: _reload)
+          else if (entry == null)
+            const SadafEmptyState(
+              icon: Icons.search_off_outlined,
+              message: 'این مورد پیدا نشد.',
+            )
+          else
+            ..._detailChildren(entry, hidden),
+        ],
       ),
     );
   }
 
-  Widget _amountCard(ObligationEntry entry, bool hidden) {
-    Widget row(String label, int rial, {bool bold = false}) => Row(
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-            ),
+  List<Widget> _detailChildren(ObligationEntry entry, bool hidden) {
+    return [
+      _hero(entry, hidden),
+      if (_facts(entry, hidden).isNotEmpty) ...[
+        const SizedBox(height: SadafSpace.s3),
+        SadafFactList(facts: _facts(entry, hidden)),
+      ],
+      if (_suggestions.isNotEmpty) ...[
+        const SizedBox(height: SadafSpace.s4),
+        for (final suggestion in _suggestions) ...[
+          LinkSuggestionCard(
+            suggestion: suggestion,
+            onConfirm: () async {
+              await _linking.confirm(suggestion);
+              if (mounted) {
+                showSadafSuccess(
+                  context,
+                  label: 'پیوند ثبت شد',
+                  kind: SadafSuccessKind.chain,
+                );
+              }
+              await _reload();
+            },
+            onReject: () async {
+              await _linking.reject(suggestion);
+              await _reload();
+            },
           ),
-        ),
-        TomanText(
-          rial,
-          hidden: hidden,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            color: bold && entry.isOverdue ? LocketColors.danger : null,
-          ),
+          const SizedBox(height: SadafSpace.s3),
+        ],
+      ],
+      if (entry.schedule.isNotEmpty) ...[
+        const SadafSectionTitle('جدول اقساط'),
+        SadafList(
+          children: [
+            for (final slot in entry.schedule) _slotRow(entry, slot, hidden),
+          ],
         ),
       ],
-    );
+      const SadafSectionTitle('پرداخت‌های ثبت‌شده'),
+      if (entry.payments.isEmpty)
+        Text(
+          'هنوز پرداختی ثبت نشده است.',
+          style: sadafText(SadafType.body, FontWeight.w500, SadafColor.ink2),
+        )
+      else
+        SadafList(
+          children: [
+            for (final payment in entry.payments) _paymentRow(payment, hidden),
+          ],
+        ),
+      if (!entry.isSettled && !entry.isReturned) ...[
+        const SizedBox(height: SadafSpace.s5),
+        SadafButton(label: 'تسویه نقدی', onTap: () => _recordPayment(entry)),
+        const SizedBox(height: SadafSpace.s3),
+        SadafButton(
+          label: 'پیوند با تراکنش بانکی',
+          kind: SadafButtonKind.secondary,
+          icon: Icons.link_outlined,
+          onTap: () => _manualLink(entry),
+        ),
+      ],
+      if (entry.kind == ObligationKind.check && !entry.isSettled) ...[
+        const SizedBox(height: SadafSpace.s3),
+        Wrap(
+          spacing: SadafSpace.s2,
+          runSpacing: SadafSpace.s2,
+          alignment: WrapAlignment.center,
+          children: [
+            if (!entry.isBounced)
+              SadafChip(
+                label: 'برگشت خورد',
+                selected: false,
+                onTap: () async {
+                  await widget.service.setCheckStatus(
+                    entry.obligation.id,
+                    'bounced',
+                  );
+                  await _reload();
+                },
+              ),
+            if (!entry.isReturned)
+              SadafChip(
+                label: 'برگشت داده شد',
+                selected: false,
+                onTap: () async {
+                  await widget.service.setCheckStatus(
+                    entry.obligation.id,
+                    'returned',
+                  );
+                  await _reload();
+                },
+              ),
+            if (entry.isBounced || entry.isReturned)
+              SadafChip(
+                label: 'رفع برگشت',
+                selected: false,
+                onTap: () async {
+                  await widget.service.setCheckStatus(
+                    entry.obligation.id,
+                    null,
+                  );
+                  await _reload();
+                },
+              ),
+          ],
+        ),
+      ],
+    ];
+  }
+
+  List<(String, String)> _facts(ObligationEntry entry, bool hidden) {
+    final o = entry.obligation;
+    return [
+      if (o.personName != null && o.personName!.isNotEmpty)
+        ('نام شخص', o.personName!),
+      if (o.bankName != null) ('بانک یا وام‌دهنده', o.bankName!),
+      if (o.serialTail != null)
+        ('شماره چک', '…${toPersianDigits(o.serialTail!)}'),
+      if (o.note != null) ('توضیح', o.note!),
+    ];
+  }
+
+  /// N11 hero: remaining figure (digit roll), progress, paid /
+  /// total / next-due caption and the status tag.
+  Widget _hero(ObligationEntry entry, bool hidden) {
     final due = entry.nextDue;
-    return LocketCard(
+    String figure(int rial) => hidden ? '••••••' : formatToman(rial);
+    return SadafGlassPanel(
+      alpha: const SadafGlass().heroAlpha + 0.25,
+      blur: 30,
+      radius: SadafRadius.xl,
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            hidden ? entry.subtitleWithoutAmount : entry.subtitle,
-            style: const TextStyle(color: LocketColors.textSecondary),
+            'مانده',
+            textAlign: TextAlign.center,
+            style: sadafText(SadafType.sm, FontWeight.w500, SadafColor.ink2),
           ),
-          const SizedBox(height: LocketSpace.x3),
-          row('مبلغ کل', entry.totalRial),
-          const Divider(height: LocketSpace.x5),
-          row('پرداخت‌شده', entry.paidRial),
-          const Divider(height: LocketSpace.x5),
-          row('مانده', entry.remainingRial, bold: true),
-          if (due != null) ...[
-            const SizedBox(height: LocketSpace.x3),
-            Text(
-              'سررسید بعدی: ${toPersianDigits('${due.day}')} '
-              '${due.monthName} ${toPersianDigits('${due.year}')}',
-              style: const TextStyle(color: LocketColors.textSecondary),
+          const SizedBox(height: SadafSpace.s1),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: hidden
+                      ? Text(
+                          '••••••',
+                          style: SadafType.style(
+                            SadafType.hero,
+                            FontWeight.w800,
+                            color: SadafColor.ink,
+                            height: SadafType.lhTight,
+                          ),
+                        )
+                      : SadafDigitRoll(
+                          figure: formatToman(entry.remainingRial),
+                        ),
+                ),
+              ),
+              const SizedBox(width: SadafSpace.s2),
+              Text(
+                'تومان',
+                style: sadafText(
+                  SadafType.sm,
+                  FontWeight.w500,
+                  SadafColor.ink2,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: SadafSpace.s3),
+          _progress(entry),
+          const SizedBox(height: SadafSpace.s2),
+          Text(
+            'پرداخت‌شده ${figure(entry.paidRial)} از مبلغ کل '
+            '${figure(entry.totalRial)}'
+            '${due == null ? '' : ' · سررسید بعدی: ${_jalaliLabel(due)}'}',
+            textAlign: TextAlign.center,
+            style: sadafText(SadafType.cap, FontWeight.w500, SadafColor.ink2),
+          ),
+          const SizedBox(height: SadafSpace.s2),
+          Center(
+            child: SadafTag(
+              label: entry.status.label,
+              tone: _statusTone(entry.status),
             ),
-          ],
-          if (entry.obligation.bankName != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              'بانک یا وام‌دهنده: ${entry.obligation.bankName}',
-              style: const TextStyle(color: LocketColors.textSecondary),
-            ),
-          ],
-          if (entry.obligation.serialTail != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              'شماره چک: …${toPersianDigits(entry.obligation.serialTail!)}',
-              style: const TextStyle(color: LocketColors.textSecondary),
-            ),
-          ],
-          if (entry.obligation.note != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              entry.obligation.note!,
-              style: const TextStyle(color: LocketColors.textSecondary),
-            ),
-          ],
+          ),
         ],
       ),
     );
@@ -801,22 +980,38 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
     final overdue =
         !slot.isPaid && jalaliDayNumber(slot.due) < jalaliDayNumber(today);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(
+        horizontal: SadafSpace.s4,
+        vertical: SadafSpace.s3,
+      ),
       child: Row(
         children: [
-          Icon(
-            slot.isPaid
-                ? Icons.check_circle_outline
-                : overdue
-                ? Icons.error_outline
-                : Icons.schedule_outlined,
-            color: slot.isPaid
-                ? LocketColors.positive
-                : overdue
-                ? LocketColors.danger
-                : LocketColors.textSecondary,
+          Container(
+            width: SadafSize.icoBox,
+            height: SadafSize.icoBox,
+            decoration: BoxDecoration(
+              color: slot.isPaid
+                  ? SadafColor.posSoft
+                  : overdue
+                  ? SadafColor.negSoft
+                  : SadafColor.accentSoft,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              slot.isPaid
+                  ? Icons.check
+                  : overdue
+                  ? Icons.error_outline
+                  : Icons.schedule_outlined,
+              size: SadafSize.icon,
+              color: slot.isPaid
+                  ? SadafColor.pos
+                  : overdue
+                  ? SadafColor.neg
+                  : SadafColor.accentText,
+            ),
           ),
-          const SizedBox(width: LocketSpace.x3),
+          const SizedBox(width: SadafSpace.s3),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -824,30 +1019,25 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
                 Text(
                   '\u200fقسط ${toPersianDigits('${slot.index + 1}')} از '
                   '${toPersianDigits('${entry.schedule.length}')}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    decoration: slot.isPaid ? TextDecoration.lineThrough : null,
-                  ),
+                  style: sadafText(SadafType.body, FontWeight.w700),
                 ),
                 Text(
-                  '\u200f${toPersianDigits('${slot.due.day}')} '
-                  '${slot.due.monthName} '
-                  '${toPersianDigits('${slot.due.year}')}'
-                  '${slot.isPartial ? '، بخشی پرداخت شده' : ''}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: overdue
-                        ? LocketColors.danger
-                        : LocketColors.textSecondary,
+                  slot.isPaid
+                      ? 'تسویه‌شده'
+                      : 'سررسید ${_jalaliLabel(slot.due)}'
+                            '${slot.isPartial ? '، بخشی پرداخت شده' : ''}',
+                  style: sadafText(
+                    SadafType.cap,
+                    FontWeight.w500,
+                    overdue ? SadafColor.neg : SadafColor.ink2,
                   ),
                 ),
               ],
             ),
           ),
-          TomanText(
-            slot.isPaid ? slot.amountRial : slot.remainingRial,
+          SadafAmount(
+            rial: slot.isPaid ? slot.amountRial : slot.remainingRial,
             hidden: hidden,
-            style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ],
       ),
@@ -857,54 +1047,151 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
   Widget _paymentRow(ObligationPayment payment, bool hidden) {
     final local = payment.paidAt.toUtc().add(tehranOffset);
     final j = jalaliFromGregorian(local);
+    final linked = payment.linkedTransactionId != null;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(
+        horizontal: SadafSpace.s4,
+        vertical: SadafSpace.s3,
+      ),
       child: Row(
         children: [
-          const LocketIconChip(icon: Icons.payments_outlined, size: 36),
-          const SizedBox(width: LocketSpace.x3),
+          Container(
+            width: SadafSize.icoBox,
+            height: SadafSize.icoBox,
+            decoration: BoxDecoration(
+              color: SadafColor.accentSoft,
+              borderRadius: BorderRadius.circular(SadafRadius.md),
+            ),
+            child: const Icon(
+              Icons.payments_outlined,
+              size: SadafSize.icon,
+              color: SadafColor.accentText,
+            ),
+          ),
+          const SizedBox(width: SadafSpace.s3),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                TomanText(
-                  payment.amountRial,
+                SadafAmount(
+                  rial: payment.amountRial,
                   hidden: hidden,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  unit: true,
                 ),
                 Text(
-                  '\u200f${toPersianDigits('${j.day}')} ${j.monthName} '
-                  '${toPersianDigits('${j.year}')}، '
-                  '${payment.settleKind == 'bank' ? 'بانکی' : 'نقدی'}'
+                  '${payment.settleKind == 'bank' ? 'بانکی' : 'تسویه نقدی'}'
+                  ' · ${_jalaliLabel(j)}'
                   '${payment.note != null ? '، ${payment.note}' : ''}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: LocketColors.textSecondary,
+                  style: sadafText(
+                    SadafType.cap,
+                    FontWeight.w500,
+                    SadafColor.ink2,
                   ),
                 ),
               ],
             ),
           ),
-          IconButton(
-            tooltip: payment.linkedTransactionId != null
-                ? 'برداشتن پیوند'
-                : 'واگردانی پرداخت',
-            icon: const Icon(Icons.undo_outlined),
-            onPressed: () async {
-              if (payment.linkedTransactionId != null) {
-                await _linking.unlinkObligationPayment(payment.id);
-                if (mounted) _snack('پیوند برداشته شد و مانده برگشت');
-              } else {
-                await widget.service.deletePayment(payment.id);
-                if (mounted) _snack('پرداخت واگردانده شد');
-              }
-              await _reload();
-            },
+          Semantics(
+            button: true,
+            label: linked ? 'برداشتن پیوند' : 'واگردانی پرداخت',
+            child: GestureDetector(
+              onTap: () async {
+                if (linked) {
+                  await _linking.unlinkObligationPayment(payment.id);
+                  if (mounted) _toast('پیوند برداشته شد و مانده برگشت');
+                } else {
+                  await widget.service.deletePayment(payment.id);
+                  if (mounted) _toast('پرداخت واگردانده شد');
+                }
+                await _reload();
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: SadafSpace.s2,
+                  vertical: SadafSpace.s2,
+                ),
+                child: Text(
+                  linked ? 'برداشتن پیوند' : 'واگردانی پرداخت',
+                  style: sadafText(
+                    SadafType.sm,
+                    FontWeight.w700,
+                    SadafColor.accentText,
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),
     );
   }
+}
+
+/// Picker field row shared by the editor and the cash sheet
+/// (Jalali date N09, installment interval).
+Widget _dateRow({
+  required String label,
+  required String value,
+  required VoidCallback onTap,
+  IconData icon = Icons.calendar_month_outlined,
+}) {
+  return Semantics(
+    button: true,
+    label: '$label $value',
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(SadafRadius.lg),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: SadafSpace.s4,
+          vertical: SadafSpace.s3,
+        ),
+        decoration: BoxDecoration(
+          color: SadafColor.surface,
+          borderRadius: BorderRadius.circular(SadafRadius.lg),
+          border: Border.all(color: SadafColor.edge),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: SadafSize.icoBox,
+              height: SadafSize.icoBox,
+              decoration: BoxDecoration(
+                color: SadafColor.accentSoft,
+                borderRadius: BorderRadius.circular(SadafRadius.md),
+              ),
+              child: Icon(
+                icon,
+                size: SadafSize.icon,
+                color: SadafColor.accentText,
+              ),
+            ),
+            const SizedBox(width: SadafSpace.s3),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: sadafText(
+                      SadafType.cap,
+                      FontWeight.w500,
+                      SadafColor.ink2,
+                    ),
+                  ),
+                  Text(
+                    value,
+                    style: sadafText(SadafType.body, FontWeight.w700),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 20, color: SadafColor.ink2),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 /// Parses an owner-typed number in Persian, Arabic or Latin
@@ -922,99 +1209,18 @@ int? parsePersianNumber(String text) {
   return int.tryParse(s);
 }
 
-/// Jalali date picker sheet (year stepper, month/day grids),
-/// shared by the obligation editor and the cash-settlement
-/// sheet (step 6.5).
+/// Compatibility wrapper: the picker itself now lives in
+/// design/jalali_picker_sheet.dart (N09).
 Future<JalaliDate?> showJalaliDateSheet(
   BuildContext context,
   JalaliDate initial,
-) {
-  var year = initial.year;
-  var month = initial.month;
-  var day = initial.day;
-  return showLocketSheet<JalaliDate>(
-    context,
-    child: StatefulBuilder(
-      builder: (context, setSheetState) {
-        final days = jalaliMonthDays(year, month);
-        if (day > days) day = days;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'تاریخ شمسی',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: LocketSpace.x3),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      tooltip: 'سال قبل',
-                      icon: const Icon(Icons.chevron_left),
-                      onPressed: () => setSheetState(() => year--),
-                    ),
-                    Text(
-                      toPersianDigits('$year'),
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'سال بعد',
-                      icon: const Icon(Icons.chevron_right),
-                      onPressed: () => setSheetState(() => year++),
-                    ),
-                  ],
-                ),
-                Wrap(
-                  spacing: LocketSpace.x2,
-                  runSpacing: LocketSpace.x2,
-                  children: [
-                    for (var m = 1; m <= 12; m++)
-                      ChoiceChip(
-                        label: Text(JalaliDate.monthNames[m - 1]),
-                        selected: month == m,
-                        onSelected: (_) => setSheetState(() => month = m),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: LocketSpace.x3),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-                    for (var d = 1; d <= days; d++)
-                      ChoiceChip(
-                        label: Text(toPersianDigits('$d')),
-                        selected: day == d,
-                        onSelected: (_) => setSheetState(() => day = d),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: LocketSpace.x4),
-                LocketButton(
-                  label: 'تأیید تاریخ',
-                  onPressed: () =>
-                      Navigator.of(context).pop(JalaliDate(year, month, day)),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    ),
-  );
-}
+) => showJalaliPickerSheet(context, initial: initial);
 
-/// Create/edit one obligation. The five type chips map to
-/// kind + direction; installment plans add count and interval,
-/// checks add bank and serial tail.
+/// N12 editor. The five type chips map to kind + direction;
+/// installment plans add count and interval, checks add bank
+/// and serial tail. Optional fields sit behind «جزئیات بیشتر»
+/// for debts/claims and are shown directly for installments
+/// and checks, as the prototype draws them.
 class ObligationEditorPage extends StatefulWidget {
   const ObligationEditorPage({
     super.key,
@@ -1032,8 +1238,8 @@ class ObligationEditorPage extends StatefulWidget {
 }
 
 enum _EditorType {
-  debt('بدهی من', ObligationKind.debt, ObligationDirection.owe),
-  claim('طلب من', ObligationKind.debt, ObligationDirection.owed),
+  debt('بدهی', ObligationKind.debt, ObligationDirection.owe),
+  claim('طلب', ObligationKind.debt, ObligationDirection.owed),
   installment('اقساط', ObligationKind.installment, ObligationDirection.owe),
   checkIssued('چک صادره', ObligationKind.check, ObligationDirection.owe),
   checkReceived('چک دریافتی', ObligationKind.check, ObligationDirection.owed);
@@ -1053,13 +1259,21 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
   late final TextEditingController _bank;
   late final TextEditingController _serial;
   late final TextEditingController _note;
-  late int _year;
-  late int _month;
-  late int _day;
+  late JalaliDate _due;
   late int _intervalMonths;
   bool _saving = false;
+  bool _moreOpen = false;
+  String? _titleError;
+  String? _amountError;
+  String? _countError;
 
   bool get _isNew => widget.entry == null;
+  bool get _isInstallment => _type.kind == ObligationKind.installment;
+  bool get _isCheck => _type.kind == ObligationKind.check;
+
+  /// Installments/checks draw their optional fields directly
+  /// (N12); debts/claims keep them behind «جزئیات بیشتر».
+  bool get _showOptional => _moreOpen || _isInstallment || _isCheck;
 
   @override
   void initState() {
@@ -1078,16 +1292,18 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
     _title = TextEditingController(text: o?.title ?? '');
     _person = TextEditingController(text: o?.personName ?? '');
     _amount = TextEditingController(
-      text: o == null ? '' : '${rialToToman(o.totalRial)}',
+      text: o == null ? '' : toPersianDigits('${rialToToman(o.totalRial)}'),
     );
-    _count = TextEditingController(text: '${o?.installmentCount ?? 12}');
+    _count = TextEditingController(
+      text: toPersianDigits('${o?.installmentCount ?? 12}'),
+    );
     _bank = TextEditingController(text: o?.bankName ?? '');
     _serial = TextEditingController(text: o?.serialTail ?? '');
     _note = TextEditingController(text: o?.note ?? '');
-    _year = o?.dueYear ?? nextMonth.year;
-    _month = o?.dueMonth ?? nextMonth.month;
-    _day = o?.dueDay ?? nextMonth.day;
+    _due = o == null ? nextMonth : JalaliDate(o.dueYear, o.dueMonth, o.dueDay);
     _intervalMonths = o?.intervalMonths ?? 1;
+    _moreOpen =
+        (o?.personName?.isNotEmpty ?? false) || (o?.note?.isNotEmpty ?? false);
   }
 
   @override
@@ -1104,18 +1320,17 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
 
   Future<void> _save() async {
     final amount = parsePersianNumber(_amount.text);
-    if (_title.text.trim().isEmpty) {
-      _snack('عنوان را بنویس');
-      return;
-    }
-    if (amount == null || amount <= 0) {
-      _snack('مبلغ به تومان را درست وارد کن');
-      return;
-    }
     final count = parsePersianNumber(_count.text);
-    if (_type.kind == ObligationKind.installment &&
-        (count == null || count < 1)) {
-      _snack('تعداد اقساط را درست وارد کن');
+    setState(() {
+      _titleError = _title.text.trim().isEmpty ? 'عنوان را بنویس' : null;
+      _amountError = amount == null || amount <= 0
+          ? 'مبلغ به تومان را درست وارد کن'
+          : null;
+      _countError = _isInstallment && (count == null || count < 1)
+          ? 'تعداد اقساط را درست وارد کن'
+          : null;
+    });
+    if (_titleError != null || _amountError != null || _countError != null) {
       return;
     }
     setState(() => _saving = true);
@@ -1124,10 +1339,10 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
       direction: _type.direction,
       title: _title.text,
       personName: _person.text,
-      totalToman: amount,
-      dueYear: _year,
-      dueMonth: _month,
-      dueDay: _day,
+      totalToman: amount!,
+      dueYear: _due.year,
+      dueMonth: _due.month,
+      dueDay: _due.day,
       installmentCount: count,
       intervalMonths: _intervalMonths,
       bankName: _bank.text,
@@ -1142,196 +1357,265 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
       }
     } on ArgumentError {
       if (mounted) {
-        setState(() => _saving = false);
-        _snack('مبلغ کل نمی‌تواند از پرداخت‌شده کمتر شود');
+        setState(() {
+          _saving = false;
+          _amountError = 'مبلغ کل نمی‌تواند از پرداخت‌شده کمتر شود';
+        });
       }
       return;
     }
-    if (mounted) Navigator.of(context).pop(true);
-  }
-
-  void _snack(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _pickDate() async {
-    final picked = await showJalaliDateSheet(
-      context,
-      JalaliDate(_year, _month, _day),
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        _year = picked.year;
-        _month = picked.month;
-        _day = picked.day;
-      });
+    if (mounted) {
+      showSadafSuccess(context, label: 'ذخیره شد');
+      Navigator.of(context).pop(true);
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final dateLabel =
-        '\u200f${toPersianDigits('$_day')} '
-        '${JalaliDate.monthNames[_month - 1]} '
-        '${toPersianDigits('$_year')}';
-    final isInstallment = _type.kind == ObligationKind.installment;
-    final isCheck = _type.kind == ObligationKind.check;
-    return LocketWideCap(
-      child: Scaffold(
-        appBar: AppBar(title: Text(_isNew ? 'مورد جدید' : 'ویرایش مورد')),
-        bottomNavigationBar: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: LocketButton(
-              label: 'ذخیره',
-              loading: _saving,
-              onPressed: _saving ? null : _save,
-            ),
+  Future<void> _pickDate() async {
+    final picked = await showJalaliPickerSheet(context, initial: _due);
+    if (picked != null && mounted) setState(() => _due = picked);
+  }
+
+  Future<void> _pickInterval() async {
+    const options = [
+      (1, 'هر ماه'),
+      (2, 'هر دو ماه'),
+      (3, 'هر سه ماه'),
+      (6, 'هر شش ماه'),
+    ];
+    final picked = await showSadafSheet<int>(
+      context,
+      semanticLabel: 'فاصله اقساط',
+      child: Builder(
+        builder: (context) => Padding(
+          padding: const EdgeInsets.fromLTRB(
+            SadafSpace.s5,
+            0,
+            SadafSpace.s5,
+            SadafSpace.s6,
           ),
-        ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-          children: [
-            const Text(
-              'نوع مورد',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: LocketSpace.x2),
-            Wrap(
-              spacing: LocketSpace.x2,
-              runSpacing: LocketSpace.x2,
-              children: [
-                for (final type in _EditorType.values)
-                  ChoiceChip(
-                    avatar: Icon(obligationKindIcon(type.kind), size: 18),
-                    label: Text(type.label),
-                    selected: _type == type,
-                    onSelected: (_) => setState(() => _type = type),
-                  ),
-              ],
-            ),
-            const SizedBox(height: LocketSpace.x4),
-            TextField(
-              controller: _title,
-              decoration: const InputDecoration(
-                labelText: 'عنوان',
-                hintText: 'مثلاً وام خودرو یا بدهی به علی',
-              ),
-            ),
-            const SizedBox(height: LocketSpace.x3),
-            TextField(
-              controller: _person,
-              decoration: const InputDecoration(labelText: 'نام شخص (اختیاری)'),
-            ),
-            const SizedBox(height: LocketSpace.x3),
-            TextField(
-              controller: _amount,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                labelText: isInstallment
-                    ? 'مبلغ کل اقساط به تومان'
-                    : 'مبلغ به تومان',
-              ),
-            ),
-            if (isInstallment) ...[
-              const SizedBox(height: LocketSpace.x3),
-              TextField(
-                controller: _count,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'تعداد اقساط'),
-              ),
-              const SizedBox(height: LocketSpace.x3),
-              const Text(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
                 'فاصله اقساط',
-                style: TextStyle(fontWeight: FontWeight.w700),
+                style: sadafText(SadafType.title, FontWeight.w800),
               ),
-              const SizedBox(height: LocketSpace.x2),
-              Wrap(
-                spacing: LocketSpace.x2,
-                runSpacing: LocketSpace.x2,
+              const SizedBox(height: SadafSpace.s3),
+              SadafList(
                 children: [
-                  for (final (months, label) in const [
-                    (1, 'هر ماه'),
-                    (2, 'هر دو ماه'),
-                    (3, 'هر سه ماه'),
-                    (6, 'هر شش ماه'),
-                  ])
-                    ChoiceChip(
-                      label: Text(label),
-                      selected: _intervalMonths == months,
-                      onSelected: (_) =>
-                          setState(() => _intervalMonths = months),
+                  for (final (months, label) in options)
+                    SadafRow(
+                      title: label,
+                      trailing: _intervalMonths == months
+                          ? const Icon(
+                              Icons.check,
+                              size: 20,
+                              color: SadafColor.pos,
+                            )
+                          : null,
+                      onTap: () => Navigator.of(context).pop(months),
                     ),
                 ],
               ),
             ],
-            if (isCheck || isInstallment) ...[
-              const SizedBox(height: LocketSpace.x3),
-              TextField(
-                controller: _bank,
-                decoration: InputDecoration(
-                  labelText: isCheck
-                      ? 'بانک چک (اختیاری)'
-                      : 'بانک یا وام‌دهنده (اختیاری)',
-                ),
-              ),
-            ],
-            if (isCheck) ...[
-              const SizedBox(height: LocketSpace.x3),
-              TextField(
-                controller: _serial,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'چند رقم آخر شماره چک (اختیاری)',
-                ),
-              ),
-            ],
-            const SizedBox(height: LocketSpace.x4),
-            LocketCard(
-              onTap: _pickDate,
-              child: Row(
-                children: [
-                  const LocketIconChip(icon: Icons.calendar_month_outlined),
-                  const SizedBox(width: LocketSpace.x3),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          isInstallment ? 'سررسید قسط اول' : 'تاریخ سررسید',
-                          style: const TextStyle(
-                            color: LocketColors.textSecondary,
-                          ),
+          ),
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() => _intervalMonths = picked);
+    }
+  }
+
+  String get _intervalLabel => switch (_intervalMonths) {
+    1 => 'هر ماه',
+    2 => 'هر دو ماه',
+    3 => 'هر سه ماه',
+    6 => 'هر شش ماه',
+    _ => 'هر ${toPersianDigits('$_intervalMonths')} ماه',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Column(
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                    children: [
+                      SadafHeader(
+                        title: _isNew ? 'مورد جدید' : 'ویرایش مورد',
+                        onBack: () => Navigator.of(context).maybePop(),
+                      ),
+                      const SizedBox(height: SadafSpace.s4),
+                      Text(
+                        'نوع مورد',
+                        style: sadafText(
+                          SadafType.sm,
+                          FontWeight.w600,
+                          SadafColor.ink2,
                         ),
-                        Text(
-                          dateLabel,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                      ),
+                      const SizedBox(height: SadafSpace.s2),
+                      Wrap(
+                        spacing: SadafSpace.s2,
+                        runSpacing: SadafSpace.s2,
+                        children: [
+                          for (final type in _EditorType.values)
+                            SadafChip(
+                              label: type.label,
+                              selected: _type == type,
+                              onTap: () => setState(() => _type = type),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: SadafSpace.s4),
+                      SadafField(
+                        label: 'عنوان',
+                        controller: _title,
+                        hint: 'مثلاً وام خودرو یا بدهی به علی',
+                        error: _titleError,
+                        onChanged: (_) {
+                          if (_titleError != null) {
+                            setState(() => _titleError = null);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: SadafSpace.s3),
+                      SadafField(
+                        label: _isInstallment
+                            ? 'مبلغ کل اقساط به تومان'
+                            : 'مبلغ به تومان',
+                        controller: _amount,
+                        keyboardType: TextInputType.number,
+                        error: _amountError,
+                        onChanged: (_) {
+                          if (_amountError != null) {
+                            setState(() => _amountError = null);
+                          }
+                        },
+                      ),
+                      if (_isInstallment) ...[
+                        const SizedBox(height: SadafSpace.s3),
+                        SadafField(
+                          label: 'تعداد اقساط',
+                          controller: _count,
+                          keyboardType: TextInputType.number,
+                          error: _countError,
+                          onChanged: (_) {
+                            if (_countError != null) {
+                              setState(() => _countError = null);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: SadafSpace.s3),
+                        _dateRow(
+                          label: 'فاصله اقساط',
+                          value: _intervalLabel,
+                          icon: Icons.repeat_outlined,
+                          onTap: _pickInterval,
+                        ),
+                      ],
+                      const SizedBox(height: SadafSpace.s3),
+                      _dateRow(
+                        label: _isInstallment
+                            ? 'سررسید قسط اول'
+                            : 'تاریخ سررسید',
+                        value: _jalaliLabel(_due),
+                        onTap: _pickDate,
+                      ),
+                      if (!_isInstallment && !_isCheck) ...[
+                        const SizedBox(height: SadafSpace.s2),
+                        Semantics(
+                          button: true,
+                          label: 'جزئیات بیشتر',
+                          child: GestureDetector(
+                            onTap: () => setState(() => _moreOpen = !_moreOpen),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: SadafSpace.s2,
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    'جزئیات بیشتر',
+                                    style: sadafText(
+                                      SadafType.body,
+                                      FontWeight.w700,
+                                      SadafColor.accentText,
+                                    ),
+                                  ),
+                                  Icon(
+                                    _moreOpen
+                                        ? Icons.expand_less
+                                        : Icons.expand_more,
+                                    size: 20,
+                                    color: SadafColor.accentText,
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ],
-                    ),
+                      if (_showOptional) ...[
+                        const SizedBox(height: SadafSpace.s3),
+                        SadafField(
+                          label: 'نام شخص (اختیاری)',
+                          controller: _person,
+                        ),
+                        if (_isCheck || _isInstallment) ...[
+                          const SizedBox(height: SadafSpace.s3),
+                          SadafField(
+                            label: _isCheck
+                                ? 'بانک چک (اختیاری)'
+                                : 'بانک یا وام‌دهنده (اختیاری)',
+                            controller: _bank,
+                          ),
+                        ],
+                        if (_isCheck) ...[
+                          const SizedBox(height: SadafSpace.s3),
+                          SadafField(
+                            label: 'چند رقم آخر شماره چک (اختیاری)',
+                            controller: _serial,
+                            keyboardType: TextInputType.number,
+                          ),
+                        ],
+                        const SizedBox(height: SadafSpace.s3),
+                        SadafField(label: 'توضیح (اختیاری)', controller: _note),
+                      ],
+                      const SizedBox(height: SadafSpace.s4),
+                      Text(
+                        'برای سررسید، خودکار یک یادآوری یک روز قبل ساخته '
+                        'می‌شود. مبلغ‌ها به تومان وارد می‌شوند.',
+                        style: sadafText(
+                          SadafType.cap,
+                          FontWeight.w500,
+                          SadafColor.ink2,
+                        ),
+                      ),
+                    ],
                   ),
-                  const Icon(Icons.chevron_right),
-                ],
-              ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  child: SadafButton(
+                    label: 'ذخیره',
+                    loading: _saving,
+                    onTap: _saving ? null : _save,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: LocketSpace.x3),
-            TextField(
-              controller: _note,
-              maxLines: 3,
-              decoration: const InputDecoration(labelText: 'توضیح (اختیاری)'),
-            ),
-            const SizedBox(height: LocketSpace.x3),
-            const Text(
-              'برای سررسید، خودکار یک یادآوری یک روز قبل ساخته '
-              'می‌شود. مبلغ‌ها به تومان وارد می‌شوند.',
-              style: TextStyle(fontSize: 12, color: LocketColors.textSecondary),
-            ),
-          ],
+          ),
         ),
       ),
     );

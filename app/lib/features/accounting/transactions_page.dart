@@ -1,17 +1,17 @@
-/// Real transaction list + detail (step 5.7, R-023/R-024/R-025).
+/// Transactions (C04-C08), Sadaf Phase 2 Stage 5 (R-092).
 ///
-/// Replaces the sample transactions surface: rows come from the
-/// encrypted database, grouped by Jalali day, with search and
-/// account/direction/category filters and paging. The detail
-/// sheet shows amount, fee, balance after, bank/account tail,
-/// Jalali date/time, type/channel/description, the category
-/// picker (with the learning suggestion as an accept chip and
-/// owner add/rename/hide), predefined + free-text reason, and
-/// internal-transfer status with unmark. Amounts are integer
-/// Toman; the eye hides them here too.
+/// Layout per prototype/redesign + SCREENS.md: search, filter
+/// chips, category/account picker sheets, rows grouped by Jalali
+/// day, show more; detail sheet with amount, category tag, fact
+/// list, suggestion, category chips (chip flight to the tag,
+/// MOTION.md #6), reason and notebook link. Internal transfers
+/// show the notice instead of categories. Logic (filters,
+/// categories, suggestions, linking) is untouched; amounts are
+/// integer Toman, hidden as dots.
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
@@ -20,8 +20,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/db/database.dart';
 import '../../core/money.dart';
 import '../../core/settings.dart';
-import '../../core/theme.dart';
-import '../../ui/components.dart';
+import '../../design/accounting_ui.dart';
+import '../../design/components.dart';
+import '../../design/motion.dart';
+import '../../design/states.dart';
+import '../../design/surfaces.dart';
+import '../../design/toast.dart';
+import '../../design/tokens.dart';
 import 'accounts.dart';
 import 'accounts_page.dart' show jalaliDateTimeLabel;
 import 'banks.dart';
@@ -30,28 +35,17 @@ import '../notebook/transaction_linking.dart';
 import 'categories.dart';
 import 'transactions.dart';
 
-/// Standalone page (pushed from Home/search later).
+/// Standalone page (pushed from Home/search).
 class TransactionsPage extends StatelessWidget {
   const TransactionsPage({super.key, required this.database});
 
   final LocketDatabase database;
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: LocketColors.canvas,
-      appBar: AppBar(
-        backgroundColor: LocketColors.canvas,
-        title: const Text('تراکنش‌ها'),
-      ),
-      body: LocketWideCap(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-          children: [TransactionsView(database: database)],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SadafPage(
+    title: 'تراکنش‌ها',
+    children: [TransactionsView(database: database)],
+  );
 }
 
 /// Embeddable list used by the Accounts tab segment.
@@ -105,9 +99,6 @@ class _TransactionsViewState extends State<TransactionsView> {
       }
     });
     final service = _service;
-    // A pair may have completed since the list last opened.
-    // Step 10.2: once per view, not on every keystroke/page
-    // (detection scans the transaction table).
     if (!_detectedTransfers) {
       _detectedTransfers = true;
       await service.detectInternalTransfers(
@@ -143,17 +134,13 @@ class _TransactionsViewState extends State<TransactionsView> {
     _load(reset: true);
   }
 
-  void _snack(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
-  }
-
   Future<void> _acceptSuggestion(TxRow row) async {
     final suggestion = row.suggestionCategory;
     if (suggestion == null) return;
     await _service.setCategory(row.tx.id, suggestion.id);
-    _snack('دسته «${suggestion.name}» ثبت شد');
+    if (mounted) {
+      showSadafToast(context, message: 'دسته «${suggestion.name}» ثبت شد');
+    }
     await _load(reset: true);
   }
 
@@ -166,38 +153,20 @@ class _TransactionsViewState extends State<TransactionsView> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              controller: _search,
-              decoration: InputDecoration(
-                hintText: 'جست‌وجو در تراکنش‌ها',
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                fillColor: LocketColors.onColor.withValues(alpha: 0.72),
-              ),
-              onChanged: (value) {
-                _searchDebounce?.cancel();
-                _searchDebounce = Timer(
-                  const Duration(milliseconds: 250),
-                  () => _apply(_filter.copyWith(query: value.trim())),
-                );
-              },
-            ),
-            const SizedBox(height: LocketSpace.x3),
+            _searchField(),
+            const SizedBox(height: SadafSpace.s3),
             _filterChips(),
-            if (_accounts.length > 1) ...[
-              const SizedBox(height: LocketSpace.x2),
-              _accountChips(),
-            ],
-            const SizedBox(height: LocketSpace.x2),
+            const SizedBox(height: SadafSpace.s2),
+            _pickerChips(),
             if (_loading)
               const Padding(
-                padding: EdgeInsets.only(top: LocketSpace.x4),
-                child: LocketSkeleton(height: 220),
+                padding: EdgeInsets.only(top: SadafSpace.s4),
+                child: SadafSkeleton(bars: 4),
               )
             else if (_rows.isEmpty)
               const Padding(
-                padding: EdgeInsets.only(top: LocketSpace.x6),
-                child: LocketEmptyState(
+                padding: EdgeInsets.only(top: SadafSpace.s6),
+                child: SadafEmptyState(
                   icon: Icons.search_off_outlined,
                   message: 'تراکنشی با این فیلتر پیدا نشد',
                 ),
@@ -206,42 +175,51 @@ class _TransactionsViewState extends State<TransactionsView> {
               for (final group in groups) ...[
                 Padding(
                   padding: const EdgeInsets.only(
-                    top: LocketSpace.x4,
-                    bottom: LocketSpace.x2,
+                    top: SadafSpace.s4,
+                    bottom: SadafSpace.s2,
                   ),
                   child: Semantics(
                     header: true,
                     child: Text(
                       group.label,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: LocketColors.textSecondary,
+                      style: sadafText(
+                        SadafType.sm,
+                        FontWeight.w700,
+                        SadafColor.ink2,
                       ),
                     ),
                   ),
                 ),
-                LocketCard(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < group.rows.length; i++) ...[
-                        _rowTile(group.rows[i], hidden),
-                        if (i < group.rows.length - 1)
-                          const Divider(height: 1, indent: 56),
-                      ],
+                SadafList(
+                  children: [
+                    for (final row in group.rows) ...[
+                      _rowTile(row, hidden),
+                      if (row.suggestionCategory != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            SadafSpace.s4,
+                            0,
+                            SadafSpace.s4,
+                            SadafSpace.s3,
+                          ),
+                          child: SadafBanner(
+                            text: 'پیشنهاد: ${row.suggestionCategory!.name}',
+                            icon: Icons.auto_awesome_outlined,
+                            onTap: () => _acceptSuggestion(row),
+                          ),
+                        ),
                     ],
-                  ),
+                  ],
                 ),
               ],
               if (_rows.length < _total) ...[
-                const SizedBox(height: LocketSpace.x4),
-                LocketButton(
+                const SizedBox(height: SadafSpace.s4),
+                SadafButton(
                   label:
-                      'نمایش بیشتر (${toPersianDigits('${_total - _rows.length}')} تراکنش دیگر)',
-                  kind: LocketButtonKind.secondary,
+                      'نمایش بیشتر (${faNum(_total - _rows.length)} تراکنش دیگر)',
+                  kind: SadafButtonKind.secondary,
                   loading: _loadingMore,
-                  onPressed: () => _load(reset: false),
+                  onTap: () => _load(reset: false),
                 ),
               ],
             ],
@@ -250,6 +228,54 @@ class _TransactionsViewState extends State<TransactionsView> {
       },
     );
   }
+
+  Widget _searchField() => Semantics(
+    label: 'جست‌وجو در تراکنش‌ها',
+    textField: true,
+    child: TextField(
+      controller: _search,
+      style: sadafText(SadafType.body, FontWeight.w500),
+      decoration: InputDecoration(
+        hintText: 'جست‌وجو در تراکنش‌ها',
+        hintStyle: sadafText(SadafType.body, FontWeight.w400, SadafColor.ink2),
+        prefixIcon: const Icon(Icons.search, color: SadafColor.ink2),
+        filled: true,
+        fillColor: SadafColor.field,
+        constraints: const BoxConstraints(minHeight: SadafSize.btn),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: SadafSpace.s4,
+          vertical: SadafSpace.s3,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(SadafRadius.md),
+          borderSide: const BorderSide(color: SadafColor.fieldLine),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(SadafRadius.md),
+          borderSide: const BorderSide(color: SadafColor.accent, width: 2),
+        ),
+      ),
+      onChanged: (value) {
+        _searchDebounce?.cancel();
+        _searchDebounce = Timer(
+          const Duration(milliseconds: 250),
+          () => _apply(_filter.copyWith(query: value.trim())),
+        );
+      },
+    ),
+  );
+
+  Widget _chipRow(List<Widget> chips) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      children: [
+        for (var i = 0; i < chips.length; i++) ...[
+          if (i > 0) const SizedBox(width: SadafSpace.s2),
+          chips[i],
+        ],
+      ],
+    ),
+  );
 
   Widget _filterChips() {
     final chips = <(String, bool, VoidCallback)>[
@@ -311,165 +337,173 @@ class _TransactionsViewState extends State<TransactionsView> {
         ),
       ),
     ];
+    return _chipRow([
+      for (final (label, selected, onTap) in chips)
+        SadafChip(label: label, selected: selected, onTap: onTap),
+    ]);
+  }
+
+  Widget _pickerChips() {
     final selectedCategory = _categories
         .where((c) => c.id == _filter.categoryId)
         .firstOrNull;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final (label, selected, onTap) in chips) ...[
-            ChoiceChip(
-              label: Text(label),
-              selected: selected,
-              onSelected: (_) => onTap(),
-            ),
-            const SizedBox(width: 8),
-          ],
-          ActionChip(
-            avatar: const Icon(Icons.category_outlined, size: 18),
-            label: Text(selectedCategory?.name ?? 'دسته'),
-            onPressed: _pickCategoryFilter,
-          ),
-        ],
+    final selectedAccount = _accounts
+        .where((a) => a.id == _filter.accountId)
+        .firstOrNull;
+    return _chipRow([
+      SadafChip(
+        label: selectedCategory?.name ?? 'دسته',
+        selected: selectedCategory != null,
+        onTap: _pickCategoryFilter,
       ),
-    );
-  }
-
-  Widget _accountChips() {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          ChoiceChip(
-            label: const Text('همه حساب‌ها'),
-            selected: _filter.accountId == null,
-            onSelected: (_) => _apply(_filter.copyWith(clearAccount: true)),
-          ),
-          const SizedBox(width: 8),
-          for (final account in _accounts) ...[
-            ChoiceChip(
-              label: Text(
-                AccountView(
-                  account: account,
-                  bank: bankInfoOf(account.bank),
-                  recent: const [],
-                  openDiscrepancies: 0,
-                ).title,
-              ),
-              selected: _filter.accountId == account.id,
-              onSelected: (_) =>
-                  _apply(_filter.copyWith(accountId: account.id)),
-            ),
-            const SizedBox(width: 8),
-          ],
-        ],
+      SadafChip(
+        label: selectedAccount == null
+            ? 'همه حساب‌ها'
+            : AccountView(
+                account: selectedAccount,
+                bank: bankInfoOf(selectedAccount.bank),
+                recent: const [],
+                openDiscrepancies: 0,
+              ).title,
+        selected: selectedAccount != null,
+        onTap: _pickAccountFilter,
       ),
-    );
+    ]);
   }
 
   Future<void> _pickCategoryFilter() async {
-    final picked = await showLocketSheet<String>(
+    final picked = await showSadafSheet<String>(
       context,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+      semanticLabel: 'فیلتر دسته',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s4,
+          0,
+          SadafSpace.s4,
+          SadafSpace.s5,
         ),
-        child: ListView(
-          shrinkWrap: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
+            Text(
               'فیلتر دسته',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              style: sadafText(SadafType.title, FontWeight.w800),
             ),
-            const SizedBox(height: LocketSpace.x2),
-            for (final category in _categories)
-              ListTile(
-                title: Text(category.name),
-                trailing: _filter.categoryId == category.id
-                    ? const Icon(Icons.check, color: LocketColors.accent)
-                    : null,
-                onTap: () => Navigator.of(context).pop(category.id),
-              ),
+            const SizedBox(height: SadafSpace.s4),
+            SadafList(
+              children: [
+                SadafRow(
+                  title: 'همه',
+                  showChevron: true,
+                  trailing: _filter.categoryId == null
+                      ? const Icon(Icons.check, color: SadafColor.accent)
+                      : null,
+                  onTap: () => Navigator.of(context).pop(''),
+                ),
+                for (final category in _categories)
+                  SadafRow(
+                    title: category.name,
+                    showChevron: true,
+                    trailing: _filter.categoryId == category.id
+                        ? const Icon(Icons.check, color: SadafColor.accent)
+                        : null,
+                    onTap: () => Navigator.of(context).pop(category.id),
+                  ),
+              ],
+            ),
           ],
         ),
       ),
     );
-    if (picked != null) {
-      _apply(
-        _filter.copyWith(
-          categoryId: picked,
-          clearDirection: true,
-          onlyInternalTransfers: false,
+    if (picked == null) return;
+    _apply(
+      picked.isEmpty
+          ? _filter.copyWith(clearCategory: true)
+          : _filter.copyWith(
+              categoryId: picked,
+              clearDirection: true,
+              onlyInternalTransfers: false,
+            ),
+    );
+  }
+
+  Future<void> _pickAccountFilter() async {
+    final picked = await showSadafSheet<String>(
+      context,
+      semanticLabel: 'فیلتر حساب',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s4,
+          0,
+          SadafSpace.s4,
+          SadafSpace.s5,
         ),
-      );
-    }
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'همه حساب‌ها',
+              style: sadafText(SadafType.title, FontWeight.w800),
+            ),
+            const SizedBox(height: SadafSpace.s4),
+            SadafList(
+              children: [
+                SadafRow(
+                  title: 'همه حساب‌ها',
+                  showChevron: true,
+                  trailing: _filter.accountId == null
+                      ? const Icon(Icons.check, color: SadafColor.accent)
+                      : null,
+                  onTap: () => Navigator.of(context).pop(''),
+                ),
+                for (final account in _accounts)
+                  SadafRow(
+                    title: AccountView(
+                      account: account,
+                      bank: bankInfoOf(account.bank),
+                      recent: const [],
+                      openDiscrepancies: 0,
+                    ).title,
+                    caption: account.accountTail == null
+                        ? null
+                        : '•••• ${toPersianDigits(account.accountTail!)}',
+                    showChevron: true,
+                    trailing: _filter.accountId == account.id
+                        ? const Icon(Icons.check, color: SadafColor.accent)
+                        : null,
+                    onTap: () => Navigator.of(context).pop(account.id),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null) return;
+    _apply(
+      picked.isEmpty
+          ? _filter.copyWith(clearAccount: true)
+          : _filter.copyWith(accountId: picked),
+    );
   }
 
   Widget _rowTile(TxRow row, bool hidden) {
-    // Internal-transfer rows already say so in the title.
-    final categoryName = row.isInternalTransfer ? null : row.category?.name;
+    final categoryName = row.isInternalTransfer
+        ? 'انتقال داخلی'
+        : (row.category?.name ?? 'بدون دسته');
     final reason = row.tx.reason?.trim();
-    final subtitle = [
-      '${row.bank.shortName}، ${jalaliDateTimeLabel(row.effectiveAt)}',
-      ?categoryName,
+    final caption = [
+      '${row.bank.name} · ${_whenLabel(row.effectiveAt)} · $categoryName',
       if (reason != null && reason.isNotEmpty) reason,
     ].join('\n');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ListTile(
-          leading: LocketIconChip(
-            icon: row.isInternalTransfer
-                ? Icons.swap_horiz
-                : row.isCredit
-                ? Icons.arrow_downward
-                : Icons.arrow_upward,
-            color: row.isInternalTransfer
-                ? LocketColors.accent
-                : row.isCredit
-                ? LocketColors.positive
-                : LocketColors.textSecondary,
-          ),
-          title: Text(
-            row.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          subtitle: Text(subtitle),
-          isThreeLine: subtitle.contains('\n'),
-          trailing: TomanText(
-            row.signedRial,
-            hidden: hidden,
-            showPlus: row.isCredit,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
-              color: row.isCredit && !row.isInternalTransfer
-                  ? LocketColors.positive
-                  : LocketColors.textPrimary,
-            ),
-          ),
-          onTap: () => _detail(row),
-        ),
-        if (row.suggestionCategory != null)
-          Padding(
-            padding: const EdgeInsetsDirectional.only(
-              start: 72,
-              end: 16,
-              bottom: 10,
-            ),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: ActionChip(
-                avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
-                label: Text('پیشنهاد: ${row.suggestionCategory!.name}'),
-                onPressed: () => _acceptSuggestion(row),
-              ),
-            ),
-          ),
-      ],
+    return SadafTxRow(
+      title: row.title,
+      caption: caption,
+      signedRial: row.signedRial,
+      isCredit: row.isCredit,
+      isInternal: row.isInternalTransfer,
+      hidden: hidden,
+      onTap: () => _detail(row),
     );
   }
 
@@ -479,14 +513,23 @@ class _TransactionsViewState extends State<TransactionsView> {
   }
 }
 
+/// «امروز، ۱۷:۴۲» / «دیروز، ۲۱:۳۰» / «۳ دی ۱۴۰۵، ۱۱:۰۰».
+String _whenLabel(DateTime utc) {
+  final wall = utc.toUtc().add(const Duration(hours: 3, minutes: 30));
+  final hh = wall.hour.toString().padLeft(2, '0');
+  final mm = wall.minute.toString().padLeft(2, '0');
+  return '${jalaliDayLabel(utc)}، ${toPersianDigits('$hh:$mm')}';
+}
+
 /// Transaction detail sheet; also opened from Home recent rows.
 Future<void> showTransactionDetail(
   BuildContext context, {
   required LocketDatabase database,
   required TxRow row,
 }) {
-  return showLocketSheet<void>(
+  return showSadafSheet<void>(
     context,
+    semanticLabel: 'جزئیات تراکنش',
     child: _TransactionDetail(database: database, initial: row),
   );
 }
@@ -509,6 +552,11 @@ class _TransactionDetailState extends State<_TransactionDetail> {
   LinkedTarget _linked = const LinkedTarget();
   final _reason = TextEditingController();
   bool _busy = false;
+  bool _allCategories = false;
+
+  /// Chip flight (MOTION.md #6): chosen chip flies to the tag.
+  final _tagKey = GlobalKey();
+  final _chipKeys = <String, GlobalKey>{};
 
   TransactionsService get _service => TransactionsService(widget.database);
   bool get _isCredit => _tx.direction == 'credit';
@@ -568,11 +616,15 @@ class _TransactionDetailState extends State<_TransactionDetail> {
       } else {
         await _linking.linkReminder(_tx.id, targetId);
       }
-      if (mounted) _snack('پیوند ثبت شد');
+      if (mounted) showSadafToast(context, message: 'پیوند ثبت شد');
     } on StateError {
-      if (mounted) _snack('این تراکنش قبلاً پیوند خورده است');
+      if (mounted) {
+        showSadafToast(context, message: 'این تراکنش قبلاً پیوند خورده است');
+      }
     } on ArgumentError {
-      if (mounted) _snack('جهت این تراکنش با آن مورد نمی‌خواند');
+      if (mounted) {
+        showSadafToast(context, message: 'جهت این تراکنش با آن مورد نمی‌خواند');
+      }
     }
     await _refreshTx();
     await _loadLinking();
@@ -586,7 +638,7 @@ class _TransactionDetailState extends State<_TransactionDetail> {
     } else if (reminder != null) {
       await _linking.unlinkReminder(reminder.reminder.id);
     }
-    if (mounted) _snack('پیوند برداشته شد');
+    if (mounted) showSadafToast(context, message: 'پیوند برداشته شد');
     await _refreshTx();
     await _loadLinking();
   }
@@ -607,12 +659,33 @@ class _TransactionDetailState extends State<_TransactionDetail> {
     if (fresh != null && mounted) setState(() => _tx = fresh);
   }
 
-  void _snack(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+  Rect? _rectOf(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  /// Chip flight: a clone of the chosen chip arcs to the header
+  /// tag over 520ms; reduced motion just updates the tag.
+  void _flyChip(String label, Rect? from) {
+    if (from == null || sadafReduceMotion(context)) return;
+    final overlay = Overlay.of(context, rootOverlay: true);
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => _FlyingChip(
+        label: label,
+        from: from,
+        to: () => _rectOf(_tagKey),
+        onDone: entry.remove,
+      ),
+    );
+    overlay.insert(entry);
   }
 
   Future<void> _pickCategory(TxCategory? category) async {
+    final from = category == null
+        ? null
+        : _rectOf(_chipKeys[category.id] ?? GlobalKey());
     setState(() => _busy = true);
     await _service.setCategory(_tx.id, category?.id);
     await _refreshTx();
@@ -621,8 +694,14 @@ class _TransactionDetailState extends State<_TransactionDetail> {
       _busy = false;
       if (category != null) _suggestion = null;
     });
-    _snack(
-      category == null
+    if (category != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _flyChip(category.name, from),
+      );
+    }
+    showSadafToast(
+      context,
+      message: category == null
           ? 'دسته حذف شد'
           : 'دسته «${category.name}» ثبت شد و برای پیشنهادهای بعدی یاد گرفته شد',
     );
@@ -630,27 +709,45 @@ class _TransactionDetailState extends State<_TransactionDetail> {
 
   Future<void> _addCategory() async {
     final controller = TextEditingController();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('دسته تازه'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
-          decoration: const InputDecoration(hintText: 'نام دسته'),
+    final name = await showSadafSheet<String>(
+      context,
+      semanticLabel: 'دسته تازه',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s4,
+          0,
+          SadafSpace.s4,
+          SadafSpace.s5,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('لغو'),
+        child: Builder(
+          builder: (sheetContext) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'دسته تازه',
+                style: sadafText(SadafType.title, FontWeight.w800),
+              ),
+              const SizedBox(height: SadafSpace.s4),
+              SadafField(
+                label: 'نام دسته',
+                controller: controller,
+                hint: 'نام دسته',
+              ),
+              const SizedBox(height: SadafSpace.s4),
+              SadafButton(
+                label: 'افزودن',
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(controller.text.trim()),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              SadafButton(
+                label: 'لغو',
+                kind: SadafButtonKind.text,
+                onTap: () => Navigator.of(sheetContext).pop(),
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('افزودن'),
-          ),
-        ],
+        ),
       ),
     );
     controller.dispose();
@@ -664,43 +761,95 @@ class _TransactionDetailState extends State<_TransactionDetail> {
     if (created != null) await _pickCategory(created);
   }
 
+  /// ویرایش دسته‌ها list (C08) → rename/hide sheet.
+  Future<void> _editCategories(List<TxCategory> picker) async {
+    final chosen = await showSadafSheet<TxCategory>(
+      context,
+      semanticLabel: 'ویرایش دسته‌ها',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s4,
+          0,
+          SadafSpace.s4,
+          SadafSpace.s5,
+        ),
+        child: Builder(
+          builder: (sheetContext) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'ویرایش دسته‌ها',
+                style: sadafText(SadafType.title, FontWeight.w800),
+              ),
+              const SizedBox(height: SadafSpace.s4),
+              SadafList(
+                children: [
+                  for (final category in picker)
+                    SadafRow(
+                      title: category.name,
+                      icon: Icons.settings_outlined,
+                      showChevron: true,
+                      onTap: () => Navigator.of(sheetContext).pop(category),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosen != null && mounted) await _editCategory(chosen);
+  }
+
   Future<void> _editCategory(TxCategory category) async {
     final controller = TextEditingController(text: category.name);
-    final action = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(category.name),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (_) => Navigator.of(context).pop('rename'),
-          decoration: const InputDecoration(labelText: 'نام دسته'),
+    final action = await showSadafSheet<String>(
+      context,
+      semanticLabel: 'تغییر نام یا پنهان کردن دسته',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s4,
+          0,
+          SadafSpace.s4,
+          SadafSpace.s5,
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop('hide'),
-            child: const Text('پنهان کردن'),
+        child: Builder(
+          builder: (sheetContext) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'تغییر نام یا پنهان کردن دسته',
+                style: sadafText(SadafType.title, FontWeight.w800),
+              ),
+              const SizedBox(height: SadafSpace.s4),
+              SadafField(label: 'نام دسته', controller: controller),
+              const SizedBox(height: SadafSpace.s4),
+              SadafButton(
+                label: 'ذخیره نام',
+                onTap: () => Navigator.of(sheetContext).pop('rename'),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              SadafButton(
+                label: 'پنهان کردن',
+                kind: SadafButtonKind.text,
+                onTap: () => Navigator.of(sheetContext).pop('hide'),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('لغو'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop('rename'),
-            child: const Text('ذخیره نام'),
-          ),
-        ],
+        ),
       ),
     );
     final newName = controller.text;
     controller.dispose();
+    if (!mounted) return;
     if (action == 'rename') {
       await _service.categories.rename(category.id, newName);
-      _snack('نام دسته عوض شد');
+      if (mounted) showSadafToast(context, message: 'نام دسته عوض شد');
     } else if (action == 'hide') {
       await _service.categories.setHidden(category.id, true);
-      _snack('دسته پنهان شد؛ سابقه‌اش می‌ماند');
+      if (mounted) {
+        showSadafToast(context, message: 'دسته پنهان شد؛ سابقه‌اش می‌ماند');
+      }
     } else {
       return;
     }
@@ -710,14 +859,17 @@ class _TransactionDetailState extends State<_TransactionDetail> {
   Future<void> _saveReason() async {
     await _service.setReason(_tx.id, _reason.text);
     await _refreshTx();
-    if (mounted) _snack('دلیل ثبت شد');
+    if (mounted) showSadafToast(context, message: 'دلیل ثبت شد');
   }
 
   Future<void> _unmarkTransfer() async {
     await _service.unmarkInternalTransfer(_tx.id);
     await _refreshTx();
     if (mounted) {
-      _snack('دیگر انتقال داخلی نیست و در درآمد و هزینه شمرده می‌شود');
+      showSadafToast(
+        context,
+        message: 'دیگر انتقال داخلی نیست و در درآمد و هزینه شمرده می‌شود',
+      );
     }
   }
 
@@ -737,8 +889,7 @@ class _TransactionDetailState extends State<_TransactionDetail> {
   @override
   Widget build(BuildContext context) {
     final hidden = hideAmountsSetting.value;
-    final account = widget.initial.account;
-    final tail = account.accountTail;
+    final tail = widget.initial.account.accountTail;
     final kinds = _isCredit
         ? [CategoryKind.income, CategoryKind.neutral]
         : [CategoryKind.expense, CategoryKind.neutral];
@@ -748,110 +899,148 @@ class _TransactionDetailState extends State<_TransactionDetail> {
             category.id != internalTransferCategoryId)
           category,
     ];
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+    final currentCategory = _categories
+        .where((c) => c.id == _tx.categoryId)
+        .firstOrNull;
+    final shown = _allCategories ? picker : picker.take(8).toList();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        SadafSpace.s4,
+        0,
+        SadafSpace.s4,
+        SadafSpace.s5,
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              _isInternal ? 'انتقال داخلی' : transactionTitle(_tx),
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: _isCredit && !_isInternal
+                    ? SadafColor.posSoft
+                    : SadafColor.accentSoft,
+                borderRadius: BorderRadius.circular(SadafRadius.md),
+              ),
+              child: Icon(
+                _isInternal
+                    ? Icons.swap_horiz
+                    : _isCredit
+                    ? Icons.arrow_downward
+                    : Icons.arrow_upward,
+                color: _isCredit && !_isInternal
+                    ? SadafColor.pos
+                    : SadafColor.accentText,
+              ),
             ),
-            const SizedBox(height: LocketSpace.x2),
-            TomanText(
-              _isCredit ? _tx.amountRial : -_tx.amountRial,
+          ),
+          const SizedBox(height: SadafSpace.s3),
+          Center(
+            child: SadafAmount(
+              rial: _isCredit ? _tx.amountRial : -_tx.amountRial,
               hidden: hidden,
               showPlus: _isCredit,
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                color: _isCredit && !_isInternal
-                    ? LocketColors.positive
-                    : LocketColors.textPrimary,
+              size: SadafType.hero,
+              color: _isCredit && !_isInternal
+                  ? SadafColor.pos
+                  : SadafColor.ink,
+            ),
+          ),
+          Center(
+            child: Text(
+              'تومان · ${_isInternal ? 'انتقال' : transactionTitle(_tx)}',
+              style: sadafText(
+                SadafType.body,
+                FontWeight.w500,
+                SadafColor.ink2,
               ),
             ),
-            const SizedBox(height: LocketSpace.x4),
-            _detailRow(
-              'حساب',
-              '${widget.initial.bank.name}${tail == null ? '' : '، •••• $tail'}',
-            ),
-            _detailRow(
-              'تاریخ و ساعت',
-              // RLM keeps the leading Jalali day first in RTL.
-              '\u200f${jalaliDateTimeLabel(_tx.inTextAt ?? _tx.occurredAt)}',
-            ),
-            _detailRow('نوع', _typeLabel),
-            if (_tx.merchant != null && _tx.merchant!.trim().isNotEmpty)
-              _detailRow('فروشنده', _tx.merchant!.trim()),
-            if (_tx.channel != null && _tx.channel!.trim().isNotEmpty)
-              _detailRow('کانال', _tx.channel!.trim()),
-            if (_tx.description != null && _tx.description!.trim().isNotEmpty)
-              _detailRow('توضیح پیامک', _tx.description!.trim()),
-            if ((_tx.feeRial ?? 0) > 0)
-              _detailRow(
-                'کارمزد',
-                hidden ? '•••••• تومان' : '${formatToman(_tx.feeRial!)} تومان',
+          ),
+          const SizedBox(height: SadafSpace.s2),
+          Center(
+            child: KeyedSubtree(
+              key: _tagKey,
+              child: SadafTag(
+                label: _isInternal
+                    ? 'انتقال داخلی'
+                    : (currentCategory?.name ?? 'بدون دسته'),
+                tone: _isInternal ? SadafTone.normal : SadafTone.warn,
               ),
-            if (_tx.balanceRial != null)
-              _detailRow(
-                'مانده پس از تراکنش',
-                hidden
-                    ? '•••••• تومان'
-                    : '${formatToman(_tx.balanceRial!)} تومان',
+            ),
+          ),
+          const SizedBox(height: SadafSpace.s4),
+          SadafFactList(
+            facts: [
+              (
+                'حساب',
+                '${widget.initial.bank.name}${tail == null ? '' : ' •••• ${toPersianDigits(tail)}'}',
               ),
-            if (_isInternal) ...[
-              const SizedBox(height: LocketSpace.x3),
-              Container(
-                padding: const EdgeInsets.all(LocketSpace.x3),
-                decoration: BoxDecoration(
-                  color: LocketColors.accentSoft,
-                  borderRadius: BorderRadius.circular(LocketRadius.md),
+              (
+                'تاریخ و ساعت',
+                // RLM keeps the leading Jalali day first in RTL.
+                '‏${jalaliDateTimeLabel(_tx.inTextAt ?? _tx.occurredAt)}',
+              ),
+              if (_tx.balanceRial != null)
+                (
+                  'مانده پس از تراکنش',
+                  hidden
+                      ? '•••••• تومان'
+                      : '${formatToman(_tx.balanceRial!)} تومان',
                 ),
-                child: const Text(
-                  'این جابه‌جایی بین حساب‌های خودتان است و در درآمد و هزینه شمرده نمی‌شود',
+              if (_tx.channel != null && _tx.channel!.trim().isNotEmpty)
+                ('کانال', _tx.channel!.trim()),
+              ('نوع', _typeLabel),
+              if (_tx.merchant != null && _tx.merchant!.trim().isNotEmpty)
+                ('فروشنده', _tx.merchant!.trim()),
+              if (_tx.description != null && _tx.description!.trim().isNotEmpty)
+                ('توضیح پیامک', _tx.description!.trim()),
+              if ((_tx.feeRial ?? 0) > 0)
+                (
+                  'کارمزد',
+                  hidden
+                      ? '•••••• تومان'
+                      : '${formatToman(_tx.feeRial!)} تومان',
                 ),
-              ),
-              const SizedBox(height: LocketSpace.x2),
-              LocketButton(
-                label: 'انتقال داخلی نیست',
-                kind: LocketButtonKind.secondary,
-                onPressed: _busy ? null : _unmarkTransfer,
-              ),
             ],
-            const SizedBox(height: LocketSpace.x5),
-            const Text(
+          ),
+          if (_isInternal) ...[
+            const SizedBox(height: SadafSpace.s4),
+            const SadafBanner(
+              text: 'این جابه‌جایی بین حساب‌های خودتان است و در درآمد و هزینه شمرده نمی‌شود',
+              icon: Icons.swap_horiz,
+            ),
+            const SizedBox(height: SadafSpace.s3),
+            SadafButton(
+              label: 'انتقال داخلی نیست',
+              kind: SadafButtonKind.secondary,
+              onTap: _busy ? null : _unmarkTransfer,
+            ),
+          ] else ...[
+            SadafSectionTitle(
               'دسته',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              actionLabel: 'ویرایش دسته‌ها',
+              onAction: () => _editCategories(picker),
             ),
             if (_suggestion != null && _tx.categoryId == null) ...[
-              const SizedBox(height: LocketSpace.x2),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: ActionChip(
-                  avatar: const Icon(Icons.auto_awesome_outlined, size: 18),
-                  label: Text('پیشنهاد: ${_suggestion!.name}'),
-                  onPressed: _busy ? null : () => _pickCategory(_suggestion),
-                ),
+              SadafBanner(
+                text: 'پیشنهاد: ${_suggestion!.name}',
+                icon: Icons.check,
+                onTap: _busy ? null : () => _pickCategory(_suggestion),
               ),
+              const SizedBox(height: SadafSpace.s3),
             ],
-            const SizedBox(height: LocketSpace.x2),
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: SadafSpace.s2,
+              runSpacing: SadafSpace.s2,
               children: [
-                ChoiceChip(
-                  label: const Text('بدون دسته'),
+                SadafChip(
+                  label: 'بدون دسته',
                   selected: _tx.categoryId == null,
-                  onSelected: _busy ? null : (_) => _pickCategory(null),
+                  onTap: _busy ? null : () => _pickCategory(null),
                 ),
-                for (final category in picker)
+                for (final category in shown)
                   Semantics(
-                    // Step 10.2: rename/hide were long-press /
-                    // right-click only; screen-reader and keyboard
-                    // users get named custom actions.
                     customSemanticsActions: {
                       const CustomSemanticsAction(
                         label: 'تغییر نام یا پنهان کردن دسته',
@@ -860,135 +1049,152 @@ class _TransactionDetailState extends State<_TransactionDetail> {
                     },
                     child: GestureDetector(
                       onLongPress: () => _editCategory(category),
-                      // Phase-9 audit: right-click path on desktop.
                       onSecondaryTap: () => _editCategory(category),
-                      child: ChoiceChip(
-                        label: Text(category.name),
-                        selected: _tx.categoryId == category.id,
-                        onSelected: _busy
-                            ? null
-                            : (_) => _pickCategory(category),
+                      child: KeyedSubtree(
+                        key: _chipKeys.putIfAbsent(category.id, GlobalKey.new),
+                        child: SadafChip(
+                          label: category.name,
+                          selected: _tx.categoryId == category.id,
+                          onTap: _busy ? null : () => _pickCategory(category),
+                        ),
                       ),
                     ),
                   ),
-                ActionChip(
-                  avatar: const Icon(Icons.add, size: 18),
-                  label: const Text('دسته تازه'),
-                  onPressed: _busy ? null : _addCategory,
+                if (!_allCategories && picker.length > shown.length)
+                  SadafChip(
+                    label: 'بیشتر…',
+                    selected: false,
+                    onTap: () => setState(() => _allCategories = true),
+                  ),
+                SadafChip(
+                  label: 'دسته تازه',
+                  selected: false,
+                  onTap: _busy ? null : _addCategory,
                 ),
               ],
             ),
-            const SizedBox(height: LocketSpace.x2),
-            const Text(
-              'با نگه داشتن یا کلیک راست روی هر دسته می‌توانید نامش را عوض یا پنهانش کنید',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: LocketColors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: LocketSpace.x5),
-            const Text(
-              'دلیل',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: LocketSpace.x2),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final reason in predefinedReasons)
-                  ChoiceChip(
-                    label: Text(reason),
-                    selected: _reason.text.trim() == reason,
-                    onSelected: (_) => setState(() => _reason.text = reason),
-                  ),
-              ],
-            ),
-            const SizedBox(height: LocketSpace.x3),
-            TextField(
-              controller: _reason,
-              decoration: const InputDecoration(
-                hintText: 'دلیل خودتان را بنویسید',
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: LocketSpace.x3),
-            LocketButton(label: 'ثبت دلیل', onPressed: _saveReason),
-            if (!_isInternal && _tx.source != 'adjustment') ...[
-              const SizedBox(height: LocketSpace.x5),
-              const Text(
-                'پیوند دفترچه',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: LocketSpace.x2),
-              if (_linked.isLinked) ...[
-                Container(
-                  padding: const EdgeInsets.all(LocketSpace.x3),
-                  decoration: BoxDecoration(
-                    color: LocketColors.accentSoft,
-                    borderRadius: BorderRadius.circular(LocketRadius.md),
-                  ),
-                  child: Text(
+          ],
+          const SadafSectionTitle('دلیل'),
+          Wrap(
+            spacing: SadafSpace.s2,
+            runSpacing: SadafSpace.s2,
+            children: [
+              for (final reason in predefinedReasons)
+                SadafChip(
+                  label: reason,
+                  selected: _reason.text.trim() == reason,
+                  onTap: () => setState(() => _reason.text = reason),
+                ),
+            ],
+          ),
+          const SizedBox(height: SadafSpace.s3),
+          SadafField(
+            label: '',
+            controller: _reason,
+            hint: 'دلیل خودتان را بنویسید',
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: SadafSpace.s3),
+          SadafButton(label: 'ثبت دلیل', onTap: _saveReason),
+          if (!_isInternal && _tx.source != 'adjustment') ...[
+            const SadafSectionTitle('پیوند دفترچه'),
+            if (_linked.isLinked) ...[
+              SadafBanner(
+                text:
                     'به ${_linked.kindLabel} «${_linked.title}» پیوند خورده است',
-                  ),
+                icon: Icons.link,
+              ),
+              const SizedBox(height: SadafSpace.s3),
+              SadafButton(
+                label: 'برداشتن پیوند',
+                kind: SadafButtonKind.secondary,
+                onTap: _busy ? null : _unlink,
+              ),
+            ] else ...[
+              for (final suggestion in _linkSuggestions) ...[
+                LinkSuggestionCard(
+                  suggestion: suggestion,
+                  onConfirm: () async {
+                    await _linking.confirm(suggestion);
+                    if (context.mounted) {
+                      showSadafToast(context, message: 'پیوند ثبت شد');
+                    }
+                    await _refreshTx();
+                    await _loadLinking();
+                  },
+                  onReject: () async {
+                    await _linking.reject(suggestion);
+                    await _loadLinking();
+                  },
                 ),
-                const SizedBox(height: LocketSpace.x2),
-                LocketButton(
-                  label: 'برداشتن پیوند',
-                  kind: LocketButtonKind.secondary,
-                  onPressed: _busy ? null : _unlink,
-                ),
-              ] else ...[
-                for (final suggestion in _linkSuggestions) ...[
-                  LinkSuggestionCard(
-                    suggestion: suggestion,
-                    onConfirm: () async {
-                      await _linking.confirm(suggestion);
-                      if (mounted) _snack('پیوند ثبت شد');
-                      await _refreshTx();
-                      await _loadLinking();
-                    },
-                    onReject: () async {
-                      await _linking.reject(suggestion);
-                      await _loadLinking();
-                    },
-                  ),
-                  const SizedBox(height: LocketSpace.x3),
-                ],
-                LocketButton(
-                  label: 'پیوند دستی به بدهی، قسط، چک یا قبض',
-                  kind: LocketButtonKind.secondary,
-                  onPressed: _busy ? null : _manualLink,
-                ),
+                const SizedBox(height: SadafSpace.s3),
               ],
+              SadafButton(
+                label: 'پیوند دستی به بدهی، قسط، چک یا قبض',
+                kind: SadafButtonKind.secondary,
+                onTap: _busy ? null : _manualLink,
+              ),
             ],
           ],
-        ),
+        ],
       ),
     );
   }
+}
 
-  Widget _detailRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: LocketSpace.x2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 130,
-            child: Text(
-              label,
-              style: const TextStyle(color: LocketColors.textSecondary),
+/// Flying chip clone for the chip-flight motion.
+class _FlyingChip extends StatefulWidget {
+  const _FlyingChip({
+    required this.label,
+    required this.from,
+    required this.to,
+    required this.onDone,
+  });
+  final String label;
+  final Rect from;
+  final Rect? Function() to;
+  final VoidCallback onDone;
+  @override
+  State<_FlyingChip> createState() => _FlyingChipState();
+}
+
+class _FlyingChipState extends State<_FlyingChip>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 520),
+  )..forward().whenComplete(widget.onDone);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final target = widget.to() ?? widget.from;
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, _) {
+        final t = Curves.easeInOut.transform(_c.value);
+        final pos = Offset.lerp(widget.from.center, target.center, t)!;
+        final arc = Offset(0, -48 * math.sin(math.pi * t));
+        return Positioned(
+          left: pos.dx + arc.dx - 40,
+          top: pos.dy + arc.dy - 20,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: (1 - t * 0.35).clamp(0, 1),
+              child: SadafChip(
+                label: widget.label,
+                selected: true,
+                onTap: null,
+              ),
             ),
           ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

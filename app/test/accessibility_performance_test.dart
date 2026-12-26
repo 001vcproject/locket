@@ -5,11 +5,14 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:locket/core/db/database.dart';
 import 'package:locket/core/theme.dart';
+import 'package:locket/design/tokens.dart';
 import 'package:locket/features/accounting/banks.dart';
 import 'package:locket/features/accounting/categories.dart';
 import 'package:locket/features/accounting/reconciliation.dart';
 import 'package:locket/features/accounting/transactions.dart';
-import 'package:locket/ui/components.dart';
+import 'package:locket/design/accounting_ui.dart';
+import 'package:locket/design/states.dart';
+import 'package:locket/design/surfaces.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Step 10.2 accessibility + performance regression tests.
@@ -85,12 +88,12 @@ void main() {
       for (final bank in bankRegistry.values) {
         final start = bankCardGradient(bank.color).first;
         expect(
-          _contrast(LocketColors.onColor, start),
+          _contrast(SadafColor.on, start),
           greaterThanOrEqualTo(4.5),
           reason: bank.id,
         );
         final small = Color.alphaBlend(
-          LocketColors.onColor.withValues(alpha: 0.92),
+          SadafColor.on.withValues(alpha: 0.92),
           start,
         );
         expect(
@@ -107,10 +110,10 @@ void main() {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(
         _app(
-          LocketTabBar(
+          SadafTabBar(
             items: const [
-              LocketTabItem(Icons.home_outlined, Icons.home_outlined, 'خانه'),
-              LocketTabItem(
+              SadafTabItem(Icons.home_outlined, Icons.home_outlined, 'خانه'),
+              SadafTabItem(
                 Icons.account_balance_outlined,
                 Icons.account_balance_outlined,
                 'حساب‌ها',
@@ -133,14 +136,18 @@ void main() {
       tester,
     ) async {
       final handle = tester.ensureSemantics();
-      await tester.pumpWidget(_app(const TomanText(12345000, hidden: true)));
+      await tester.pumpWidget(
+        _app(const SadafAmount(rial: 123450000, hidden: true)),
+      );
       expect(find.bySemanticsLabel('مبلغ پنهان است'), findsOneWidget);
       handle.dispose();
     });
 
     testWidgets('skeleton announces loading', (tester) async {
       final handle = tester.ensureSemantics();
-      await tester.pumpWidget(_app(const LocketSkeleton(height: 60)));
+      await tester.pumpWidget(
+        _app(const SadafSkeleton(bars: 1, barHeight: 60)),
+      );
       expect(find.bySemanticsLabel('در حال بارگذاری'), findsOneWidget);
       handle.dispose();
     });
@@ -151,7 +158,7 @@ void main() {
           Builder(
             builder: (context) => TextButton(
               onPressed: () =>
-                  showLocketSheet<void>(context, child: const Text('محتوا')),
+                  showSadafSheet<void>(context, child: const Text('محتوا')),
               child: const Text('باز کن'),
             ),
           ),
@@ -180,31 +187,31 @@ void main() {
           child: _app(
             Column(
               children: [
-                const TomanText(987654321000),
+                const SadafAmount(rial: 9876543210000),
                 const Spacer(),
-                LocketTabBar(
+                SadafTabBar(
                   items: const [
-                    LocketTabItem(
+                    SadafTabItem(
                       Icons.home_outlined,
                       Icons.home_outlined,
                       'خانه',
                     ),
-                    LocketTabItem(
+                    SadafTabItem(
                       Icons.account_balance_outlined,
                       Icons.account_balance_outlined,
                       'حساب‌ها',
                     ),
-                    LocketTabItem(
+                    SadafTabItem(
                       Icons.note_alt_outlined,
                       Icons.note_alt_outlined,
                       'دفترچه',
                     ),
-                    LocketTabItem(
+                    SadafTabItem(
                       Icons.lock_outlined,
                       Icons.lock_outlined,
                       'گاوصندوق',
                     ),
-                    LocketTabItem(Icons.more_horiz, Icons.more_horiz, 'بیشتر'),
+                    SadafTabItem(Icons.more_horiz, Icons.more_horiz, 'بیشتر'),
                   ],
                   selectedIndex: 0,
                   onSelected: (_) {},

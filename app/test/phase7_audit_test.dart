@@ -3,6 +3,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:locket/core/app_lock.dart';
 import 'package:locket/core/db/database.dart';
+import 'package:locket/core/money.dart' show toPersianDigits;
 import 'package:locket/core/secure_window.dart';
 import 'package:locket/core/theme.dart';
 import 'package:locket/features/lock.dart';
@@ -219,13 +220,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('کلید یک‌بارمصرف معتبر نیست'), findsOneWidget);
     expect(tester.takeException(), isNull);
-    final copy = tester.widget<IconButton>(
-      find.ancestor(
-        of: find.byTooltip('کپی کد یک‌بارمصرف کد خراب'),
-        matching: find.byType(IconButton),
-      ),
-    );
-    expect(copy.onPressed, isNull);
+    // Invalid seed: the menu offers no copy at all.
+    await tester.longPress(find.text('کد خراب'));
+    await tester.pumpAndSettle();
+    expect(find.text('کپی کد یک‌بارمصرف'), findsNothing);
+    await tester.tapAt(const Offset(195, 200));
+    await tester.pumpAndSettle();
 
     await tester.pumpWidget(
       _app(VaultDetailPage(service: vault, itemId: entry.item.id)),
@@ -307,13 +307,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final first = totpAt(entry.totpConfig!, current).grouped;
-    expect(find.text(first), findsWidgets);
+    final first = totpAt(entry.totpConfig!, current).code;
+    expect(
+      find.bySemanticsLabel(RegExp(toPersianDigits(first.split('').join(' ')))),
+      findsWidgets,
+    );
     current = current.add(const Duration(seconds: 30));
     await tester.pump(const Duration(seconds: 1));
-    final next = totpAt(entry.totpConfig!, current).grouped;
+    final next = totpAt(entry.totpConfig!, current).code;
     expect(next, isNot(first));
-    expect(find.text(next), findsWidgets);
+    expect(
+      find.bySemanticsLabel(RegExp(toPersianDigits(next.split('').join(' ')))),
+      findsWidgets,
+    );
   });
 
   testWidgets('list copy uses the fresh clock, not the last tick', (
@@ -344,9 +350,7 @@ void main() {
     await tester.pumpAndSettle();
     // Time rolls into the next period without a rebuild.
     current = current.add(const Duration(seconds: 30));
-    await tester.ensureVisible(find.byTooltip('کپی کد یک‌بارمصرف حساب آزمایشی'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('کپی کد یک‌بارمصرف حساب آزمایشی'));
+    await tester.tap(find.text('حساب آزمایشی').first);
     await tester.pumpAndSettle();
     expect(copied, totpAt(entry.totpConfig!, current).code);
     clipboard.cancelPendingClear();
