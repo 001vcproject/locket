@@ -603,6 +603,28 @@ class _ReminderEditorPageState extends State<ReminderEditorPage> {
   String? _titleError;
   String? _amountError;
   String? _birthYearError;
+  // Audit R-096 L-15: dirty snapshot for the discard guard.
+  late final String _initialSnapshot;
+  bool _saved = false;
+  String _snapshot() => [
+    _kind.name,
+    _title.text,
+    _person.text,
+    _note.text,
+    _amount.text,
+    _birthYear.text,
+    _year,
+    _month,
+    _day,
+    _hour,
+    _minute,
+    _repeat.name,
+    _advanceMinutes,
+  ].join('\u0000');
+  bool get _dirty => _snapshot() != _initialSnapshot;
+  void _edited() {
+    if (mounted) setState(() {});
+  }
 
   bool get _isNew => widget.entry == null;
 
@@ -636,6 +658,10 @@ class _ReminderEditorPageState extends State<ReminderEditorPage> {
         : ReminderRepeat.fromName(r.repeat);
     _advanceMinutes = r?.advanceMinutes ?? _kind.defaultAdvanceMinutes;
     _expanded = !_isNew;
+    for (final c in [_title, _person, _note, _amount, _birthYear]) {
+      c.addListener(_edited);
+    }
+    _initialSnapshot = _snapshot();
   }
 
   @override
@@ -716,7 +742,9 @@ class _ReminderEditorPageState extends State<ReminderEditorPage> {
     }
     if (mounted) {
       showSadafSuccess(context, label: 'ذخیره شد');
-      Navigator.of(context).pop(true);
+      setState(() => _saved = true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) Navigator.of(context).pop(true);
     }
   }
 
@@ -937,54 +965,55 @@ class _ReminderEditorPageState extends State<ReminderEditorPage> {
     final timeLabel =
         '${toPersianDigits(_hour.toString().padLeft(2, '0'))}:'
         '${toPersianDigits(_minute.toString().padLeft(2, '0'))}';
-    return SadafPage(
-      title: _isNew ? 'یادآوری جدید' : 'ویرایش یادآوری',
-      children: [
-        SadafList(
-          children: [
-            SadafRow(
-              title: 'نوع یادآوری',
-              caption: _kind.label,
-              icon: reminderKindIcon(_kind),
-              showChevron: true,
-              onTap: _pickKind,
-            ),
-          ],
-        ),
-        const SizedBox(height: SadafSpace.s4),
-        SadafField(
-          label: 'عنوان یادآوری',
-          controller: _title,
-          error: _titleError,
-          onChanged: (_) {
-            if (_titleError != null) setState(() => _titleError = null);
-          },
-        ),
-        const SizedBox(height: SadafSpace.s4),
-        SadafList(
-          children: [
-            SadafRow(
-              title: 'تاریخ',
-              caption: dateLabel,
-              icon: Icons.calendar_month_outlined,
-              showChevron: true,
-              onTap: _pickDate,
-            ),
-            SadafRow(
-              title: 'ساعت',
-              caption: timeLabel,
-              icon: Icons.schedule_outlined,
-              showChevron: true,
-              onTap: _pickTime,
-            ),
-          ],
-        ),
-        const SizedBox(height: SadafSpace.s3),
-        Semantics(
-          button: true,
-          expanded: _expanded,
-          label: 'جزئیات بیشتر',
-          child: GestureDetector(
+    return SadafDirtyGuard(
+      dirty: _dirty,
+      allowPop: _saved,
+      child: SadafPage(
+        title: _isNew ? 'یادآوری جدید' : 'ویرایش یادآوری',
+        children: [
+          SadafList(
+            children: [
+              SadafRow(
+                title: 'نوع یادآوری',
+                caption: _kind.label,
+                icon: reminderKindIcon(_kind),
+                showChevron: true,
+                onTap: _pickKind,
+              ),
+            ],
+          ),
+          const SizedBox(height: SadafSpace.s4),
+          SadafField(
+            label: 'عنوان یادآوری',
+            controller: _title,
+            error: _titleError,
+            onChanged: (_) {
+              if (_titleError != null) setState(() => _titleError = null);
+            },
+          ),
+          const SizedBox(height: SadafSpace.s4),
+          SadafList(
+            children: [
+              SadafRow(
+                title: 'تاریخ',
+                caption: dateLabel,
+                icon: Icons.calendar_month_outlined,
+                showChevron: true,
+                onTap: _pickDate,
+              ),
+              SadafRow(
+                title: 'ساعت',
+                caption: timeLabel,
+                icon: Icons.schedule_outlined,
+                showChevron: true,
+                onTap: _pickTime,
+              ),
+            ],
+          ),
+          const SizedBox(height: SadafSpace.s3),
+          SadafTapTarget(
+            expanded: _expanded,
+            semanticLabel: 'جزئیات بیشتر',
             onTap: () => setState(() => _expanded = !_expanded),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: SadafSpace.s3),
@@ -1013,31 +1042,35 @@ class _ReminderEditorPageState extends State<ReminderEditorPage> {
               ),
             ),
           ),
-        ),
-        if (_expanded) ..._details(),
-        const SizedBox(height: SadafSpace.s3),
-        Text(
-          'تاریخ‌ها شمسی و ساعت‌ها به وقت تهران‌اند.',
-          style: sadafText(SadafType.cap, FontWeight.w500, SadafColor.ink2),
-        ),
-        const SizedBox(height: SadafSpace.s4),
-        SadafButton(
-          label: 'ذخیره',
-          loading: _saving,
-          onTap: _saving ? null : _save,
-        ),
-        if (!_isNew) ...[
-          const SizedBox(height: SadafSpace.s2),
-          SadafButton(
-            label: 'حذف یادآوری',
-            kind: SadafButtonKind.text,
-            onTap: () async {
-              await widget.service.delete(widget.entry!.reminder.id);
-              if (context.mounted) Navigator.of(context).pop(true);
-            },
+          if (_expanded) ..._details(),
+          const SizedBox(height: SadafSpace.s3),
+          Text(
+            'تاریخ‌ها شمسی و ساعت‌ها به وقت تهران‌اند.',
+            style: sadafText(SadafType.cap, FontWeight.w500, SadafColor.ink2),
           ),
+          const SizedBox(height: SadafSpace.s4),
+          SadafButton(
+            label: 'ذخیره',
+            loading: _saving,
+            onTap: _saving ? null : _save,
+          ),
+          if (!_isNew) ...[
+            const SizedBox(height: SadafSpace.s2),
+            SadafButton(
+              label: 'حذف یادآوری',
+              kind: SadafButtonKind.text,
+              onTap: () async {
+                await widget.service.delete(widget.entry!.reminder.id);
+                if (context.mounted) {
+                  setState(() => _saved = true);
+                  await WidgetsBinding.instance.endOfFrame;
+                  if (context.mounted) Navigator.of(context).pop(true);
+                }
+              },
+            ),
+          ],
         ],
-      ],
+      ),
     );
   }
 

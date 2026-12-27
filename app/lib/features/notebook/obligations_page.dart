@@ -1091,32 +1091,29 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
               ],
             ),
           ),
-          Semantics(
-            button: true,
-            label: linked ? 'برداشتن پیوند' : 'واگردانی پرداخت',
-            child: GestureDetector(
-              onTap: () async {
-                if (linked) {
-                  await _linking.unlinkObligationPayment(payment.id);
-                  if (mounted) _toast('پیوند برداشته شد و مانده برگشت');
-                } else {
-                  await widget.service.deletePayment(payment.id);
-                  if (mounted) _toast('پرداخت واگردانده شد');
-                }
-                await _reload();
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: SadafSpace.s2,
-                  vertical: SadafSpace.s2,
-                ),
-                child: Text(
-                  linked ? 'برداشتن پیوند' : 'واگردانی پرداخت',
-                  style: sadafText(
-                    SadafType.sm,
-                    FontWeight.w700,
-                    SadafColor.accentText,
-                  ),
+          SadafTapTarget(
+            semanticLabel: linked ? 'برداشتن پیوند' : 'واگردانی پرداخت',
+            onTap: () async {
+              if (linked) {
+                await _linking.unlinkObligationPayment(payment.id);
+                if (mounted) _toast('پیوند برداشته شد و مانده برگشت');
+              } else {
+                await widget.service.deletePayment(payment.id);
+                if (mounted) _toast('پرداخت واگردانده شد');
+              }
+              await _reload();
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: SadafSpace.s2,
+                vertical: SadafSpace.s2,
+              ),
+              child: Text(
+                linked ? 'برداشتن پیوند' : 'واگردانی پرداخت',
+                style: sadafText(
+                  SadafType.sm,
+                  FontWeight.w700,
+                  SadafColor.accentText,
                 ),
               ),
             ),
@@ -1266,6 +1263,27 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
   String? _titleError;
   String? _amountError;
   String? _countError;
+  // Audit R-096 L-15: dirty snapshot for the discard guard.
+  late final String _initialSnapshot;
+  bool _saved = false;
+  String _snapshot() => [
+    _type.name,
+    _title.text,
+    _person.text,
+    _amount.text,
+    _count.text,
+    _bank.text,
+    _serial.text,
+    _note.text,
+    _due.year,
+    _due.month,
+    _due.day,
+    _intervalMonths,
+  ].join('\u0000');
+  bool get _dirty => _snapshot() != _initialSnapshot;
+  void _edited() {
+    if (mounted) setState(() {});
+  }
 
   bool get _isNew => widget.entry == null;
   bool get _isInstallment => _type.kind == ObligationKind.installment;
@@ -1304,6 +1322,10 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
     _intervalMonths = o?.intervalMonths ?? 1;
     _moreOpen =
         (o?.personName?.isNotEmpty ?? false) || (o?.note?.isNotEmpty ?? false);
+    for (final c in [_title, _person, _amount, _count, _bank, _serial, _note]) {
+      c.addListener(_edited);
+    }
+    _initialSnapshot = _snapshot();
   }
 
   @override
@@ -1366,7 +1388,9 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
     }
     if (mounted) {
       showSadafSuccess(context, label: 'ذخیره شد');
-      Navigator.of(context).pop(true);
+      setState(() => _saved = true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) Navigator.of(context).pop(true);
     }
   }
 
@@ -1438,105 +1462,107 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: Column(
-              children: [
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                    children: [
-                      SadafHeader(
-                        title: _isNew ? 'مورد جدید' : 'ویرایش مورد',
-                        onBack: () => Navigator.of(context).maybePop(),
-                      ),
-                      const SizedBox(height: SadafSpace.s4),
-                      Text(
-                        'نوع مورد',
-                        style: sadafText(
-                          SadafType.sm,
-                          FontWeight.w600,
-                          SadafColor.ink2,
+    return SadafDirtyGuard(
+      dirty: _dirty,
+      allowPop: _saved,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                      children: [
+                        SadafHeader(
+                          title: _isNew ? 'مورد جدید' : 'ویرایش مورد',
+                          onBack: () => Navigator.of(context).maybePop(),
                         ),
-                      ),
-                      const SizedBox(height: SadafSpace.s2),
-                      Wrap(
-                        spacing: SadafSpace.s2,
-                        runSpacing: SadafSpace.s2,
-                        children: [
-                          for (final type in _EditorType.values)
-                            SadafChip(
-                              label: type.label,
-                              selected: _type == type,
-                              onTap: () => setState(() => _type = type),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: SadafSpace.s4),
-                      SadafField(
-                        label: 'عنوان',
-                        controller: _title,
-                        hint: 'مثلاً وام خودرو یا بدهی به علی',
-                        error: _titleError,
-                        onChanged: (_) {
-                          if (_titleError != null) {
-                            setState(() => _titleError = null);
-                          }
-                        },
-                      ),
-                      const SizedBox(height: SadafSpace.s3),
-                      SadafField(
-                        label: _isInstallment
-                            ? 'مبلغ کل اقساط به تومان'
-                            : 'مبلغ به تومان',
-                        controller: _amount,
-                        keyboardType: TextInputType.number,
-                        error: _amountError,
-                        onChanged: (_) {
-                          if (_amountError != null) {
-                            setState(() => _amountError = null);
-                          }
-                        },
-                      ),
-                      if (_isInstallment) ...[
-                        const SizedBox(height: SadafSpace.s3),
+                        const SizedBox(height: SadafSpace.s4),
+                        Text(
+                          'نوع مورد',
+                          style: sadafText(
+                            SadafType.sm,
+                            FontWeight.w600,
+                            SadafColor.ink2,
+                          ),
+                        ),
+                        const SizedBox(height: SadafSpace.s2),
+                        Wrap(
+                          spacing: SadafSpace.s2,
+                          runSpacing: SadafSpace.s2,
+                          children: [
+                            for (final type in _EditorType.values)
+                              SadafChip(
+                                label: type.label,
+                                selected: _type == type,
+                                onTap: () => setState(() => _type = type),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: SadafSpace.s4),
                         SadafField(
-                          label: 'تعداد اقساط',
-                          controller: _count,
-                          keyboardType: TextInputType.number,
-                          error: _countError,
+                          label: 'عنوان',
+                          controller: _title,
+                          hint: 'مثلاً وام خودرو یا بدهی به علی',
+                          error: _titleError,
                           onChanged: (_) {
-                            if (_countError != null) {
-                              setState(() => _countError = null);
+                            if (_titleError != null) {
+                              setState(() => _titleError = null);
                             }
                           },
                         ),
                         const SizedBox(height: SadafSpace.s3),
-                        _dateRow(
-                          label: 'فاصله اقساط',
-                          value: _intervalLabel,
-                          icon: Icons.repeat_outlined,
-                          onTap: _pickInterval,
+                        SadafField(
+                          label: _isInstallment
+                              ? 'مبلغ کل اقساط به تومان'
+                              : 'مبلغ به تومان',
+                          controller: _amount,
+                          keyboardType: TextInputType.number,
+                          error: _amountError,
+                          onChanged: (_) {
+                            if (_amountError != null) {
+                              setState(() => _amountError = null);
+                            }
+                          },
                         ),
-                      ],
-                      const SizedBox(height: SadafSpace.s3),
-                      _dateRow(
-                        label: _isInstallment
-                            ? 'سررسید قسط اول'
-                            : 'تاریخ سررسید',
-                        value: _jalaliLabel(_due),
-                        onTap: _pickDate,
-                      ),
-                      if (!_isInstallment && !_isCheck) ...[
-                        const SizedBox(height: SadafSpace.s2),
-                        Semantics(
-                          button: true,
-                          label: 'جزئیات بیشتر',
-                          child: GestureDetector(
+                        if (_isInstallment) ...[
+                          const SizedBox(height: SadafSpace.s3),
+                          SadafField(
+                            label: 'تعداد اقساط',
+                            controller: _count,
+                            keyboardType: TextInputType.number,
+                            error: _countError,
+                            onChanged: (_) {
+                              if (_countError != null) {
+                                setState(() => _countError = null);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: SadafSpace.s3),
+                          _dateRow(
+                            label: 'فاصله اقساط',
+                            value: _intervalLabel,
+                            icon: Icons.repeat_outlined,
+                            onTap: _pickInterval,
+                          ),
+                        ],
+                        const SizedBox(height: SadafSpace.s3),
+                        _dateRow(
+                          label: _isInstallment
+                              ? 'سررسید قسط اول'
+                              : 'تاریخ سررسید',
+                          value: _jalaliLabel(_due),
+                          onTap: _pickDate,
+                        ),
+                        if (!_isInstallment && !_isCheck) ...[
+                          const SizedBox(height: SadafSpace.s2),
+                          SadafTapTarget(
+                            semanticLabel: 'جزئیات بیشتر',
+                            expanded: _moreOpen,
                             onTap: () => setState(() => _moreOpen = !_moreOpen),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -1564,56 +1590,59 @@ class _ObligationEditorPageState extends State<ObligationEditorPage> {
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                      if (_showOptional) ...[
-                        const SizedBox(height: SadafSpace.s3),
-                        SadafField(
-                          label: 'نام شخص (اختیاری)',
-                          controller: _person,
-                        ),
-                        if (_isCheck || _isInstallment) ...[
+                        ],
+                        if (_showOptional) ...[
                           const SizedBox(height: SadafSpace.s3),
                           SadafField(
-                            label: _isCheck
-                                ? 'بانک چک (اختیاری)'
-                                : 'بانک یا وام‌دهنده (اختیاری)',
-                            controller: _bank,
+                            label: 'نام شخص (اختیاری)',
+                            controller: _person,
                           ),
-                        ],
-                        if (_isCheck) ...[
+                          if (_isCheck || _isInstallment) ...[
+                            const SizedBox(height: SadafSpace.s3),
+                            SadafField(
+                              label: _isCheck
+                                  ? 'بانک چک (اختیاری)'
+                                  : 'بانک یا وام‌دهنده (اختیاری)',
+                              controller: _bank,
+                            ),
+                          ],
+                          if (_isCheck) ...[
+                            const SizedBox(height: SadafSpace.s3),
+                            SadafField(
+                              label: 'چند رقم آخر شماره چک (اختیاری)',
+                              controller: _serial,
+                              keyboardType: TextInputType.number,
+                            ),
+                          ],
                           const SizedBox(height: SadafSpace.s3),
                           SadafField(
-                            label: 'چند رقم آخر شماره چک (اختیاری)',
-                            controller: _serial,
-                            keyboardType: TextInputType.number,
+                            label: 'توضیح (اختیاری)',
+                            controller: _note,
                           ),
                         ],
-                        const SizedBox(height: SadafSpace.s3),
-                        SadafField(label: 'توضیح (اختیاری)', controller: _note),
-                      ],
-                      const SizedBox(height: SadafSpace.s4),
-                      Text(
-                        'برای سررسید، خودکار یک یادآوری یک روز قبل ساخته '
-                        'می‌شود. مبلغ‌ها به تومان وارد می‌شوند.',
-                        style: sadafText(
-                          SadafType.cap,
-                          FontWeight.w500,
-                          SadafColor.ink2,
+                        const SizedBox(height: SadafSpace.s4),
+                        Text(
+                          'برای سررسید، خودکار یک یادآوری یک روز قبل ساخته '
+                          'می‌شود. مبلغ‌ها به تومان وارد می‌شوند.',
+                          style: sadafText(
+                            SadafType.cap,
+                            FontWeight.w500,
+                            SadafColor.ink2,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  child: SadafButton(
-                    label: 'ذخیره',
-                    loading: _saving,
-                    onTap: _saving ? null : _save,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: SadafButton(
+                      label: 'ذخیره',
+                      loading: _saving,
+                      onTap: _saving ? null : _save,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

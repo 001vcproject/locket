@@ -149,6 +149,8 @@ class _BackupPageState extends State<BackupPage> {
     BackupErrorKind.corrupted => 'این فایل پشتیبان لاکت نیست یا خراب شده است',
     BackupErrorKind.unsupportedVersion =>
       'این پشتیبان با نسخه تازه‌تری از لاکت ساخته شده است',
+    BackupErrorKind.incompatible =>
+      'ساختار این فایل پشتیبان با این نسخه از لاکت سازگار نیست',
     BackupErrorKind.weakPassphrase => 'گذرواژه پشتیبان خیلی کوتاه است',
   };
 

@@ -542,33 +542,30 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         ),
         const SizedBox(width: SadafSpace.s3),
         Expanded(
-          child: Semantics(
-            button: true,
-            label: 'پروفایل',
-            child: GestureDetector(
-              onTap: () => _push(AuthPage(database: widget.database)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    date,
-                    style: SadafType.style(
-                      SadafType.cap,
-                      FontWeight.w500,
-                      color: SadafColor.ink2,
-                    ),
+          child: SadafTapTarget(
+            semanticLabel: 'پروفایل',
+            onTap: () => _push(AuthPage(database: widget.database)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  date,
+                  style: SadafType.style(
+                    SadafType.cap,
+                    FontWeight.w500,
+                    color: SadafColor.ink2,
                   ),
-                  Text(
-                    'سلام',
-                    style: SadafType.style(
-                      SadafType.h,
-                      FontWeight.w800,
-                      color: SadafColor.ink,
-                      height: SadafType.lhTight,
-                    ),
+                ),
+                Text(
+                  'سلام',
+                  style: SadafType.style(
+                    SadafType.h,
+                    FontWeight.w800,
+                    color: SadafColor.ink,
+                    height: SadafType.lhTight,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

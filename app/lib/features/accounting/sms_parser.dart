@@ -196,7 +196,8 @@ class BankSenderPattern {
 
   final BankId bank;
 
-  /// Lowercase substrings matched against the normalized sender ID.
+  /// Sender-ID aliases. Trusted matching is exact-token (audit
+  /// L-01); substring matching survives only as a display guess.
   final List<String> aliases;
 }
 
@@ -347,7 +348,8 @@ String normalizeSmsText(String input) {
         buffer.write(',');
       case 0x2212: // minus sign -> hyphen
         buffer.write('-');
-      case 0x00A0: // nbsp
+      case 0x00A0: // NBSP is a space, never a letter (audit L-08)
+        buffer.write(' ');
       case 0x0649: // ى -> ی
         buffer.writeCharCode(0x06CC);
       case 0x0624:
@@ -359,20 +361,23 @@ String normalizeSmsText(String input) {
   return buffer.toString();
 }
 
-/// Sender-alias matches per bank: bank -> its longest matching
-/// alias, compared spaceless so «پست‌بانک», «پست بانک» and
-/// «پستبانک» sender IDs all match the same alias (R-094 audit:
-/// multi-sender banks appear under several sender spellings).
+String _compactSender(String value) =>
+    normalizeSmsText(value)
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\s\u200c\-_./]'), '');
+
+/// Sender-alias substring matches per bank: bank -> its longest
+/// matching alias, compared spaceless so «پست‌بانک», «پست بانک» and
+/// «پستبانک» sender IDs all match the same alias. DISPLAY GUESS
+/// ONLY (audit L-01): a substring hit also fires inside unrelated
+/// sender IDs («SAMANEH» contains «saman», «سامانه» contains
+/// «سامان»), so it must never ground trust or auto-approval.
 Map<BankId, String> _senderBankMatches(String sender) {
-  String compact(String value) =>
-      normalizeSmsText(value)
-          .toLowerCase()
-          .replaceAll(RegExp(r'[\s\u200c\-_]'), '');
-  final normalizedSender = compact(sender);
+  final normalizedSender = _compactSender(sender);
   final matches = <BankId, String>{};
   for (final pattern in bankSenderRegistry) {
     for (final alias in pattern.aliases) {
-      final compactAlias = compact(alias);
+      final compactAlias = _compactSender(alias);
       if (compactAlias.isNotEmpty &&
           normalizedSender.contains(compactAlias) &&
           compactAlias.length > (matches[pattern.bank]?.length ?? 0)) {
@@ -381,6 +386,118 @@ Map<BankId, String> _senderBankMatches(String sender) {
     }
   }
   return matches;
+}
+
+/// Splits a sender ID / alias into word tokens: separators
+/// (space, `-`, `_`, `.`, `/`, ZWNJ), camelCase humps and
+/// letter/digit transitions are boundaries, so `Bank.Saman`,
+/// `SamanBank` and `BankMellat2` tokenize to whole words while
+/// `SAMANEH` stays one token that equals no alias (audit L-01).
+List<String> _senderTokens(String value) {
+  final normalized = normalizeSmsText(value).replaceAll('\u200c', ' ');
+  final spaced = StringBuffer();
+  final runes = normalized.runes.toList();
+  bool isDigit(int r) => r >= 0x30 && r <= 0x39;
+  bool isUpper(int r) => r >= 0x41 && r <= 0x5A;
+  bool isLower(int r) => r >= 0x61 && r <= 0x7A;
+  for (var i = 0; i < runes.length; i++) {
+    final rune = runes[i];
+    if (i > 0) {
+      final prev = runes[i - 1];
+      final boundary =
+          (isLower(prev) && isUpper(rune)) ||
+          (isDigit(prev) != isDigit(rune) &&
+              (isDigit(prev) || isDigit(rune)) &&
+              prev != 0x20 &&
+              rune != 0x20);
+      if (boundary) spaced.write(' ');
+    }
+    spaced.writeCharCode(rune);
+  }
+  return spaced
+      .toString()
+      .toLowerCase()
+      .split(RegExp(r'[\s\-_./]+'))
+      .where((token) => token.isNotEmpty)
+      .toList();
+}
+
+/// Known glued forms of an alias with the word bank/بانک.
+Set<String> _gluedBankForms(String compactAlias) => {
+  compactAlias,
+  'bank$compactAlias',
+  // ignore: unnecessary_brace_in_string_interps
+  '${compactAlias}bank',
+  'بانک$compactAlias',
+  // ignore: unnecessary_brace_in_string_interps
+  '${compactAlias}بانک',
+};
+
+/// Exact-token sender-alias matches per bank (audit L-01): an
+/// alias matches only as a whole token, or as a contiguous token
+/// sequence for multi-word aliases («بانک ملی», «توسعه صادرات»),
+/// or glued to the word bank/بانک as one token («بلوبانک» via the
+/// «بلو بانک» alias, `blubank` via `blu`). This is the only sender
+/// evidence [identifyBankConfidently] trusts.
+Map<BankId, String> _senderBankExactMatches(String sender) {
+  final tokens = _senderTokens(sender);
+  final matches = <BankId, String>{};
+  void note(BankId bank, String alias) {
+    final compactAlias = _compactSender(alias);
+    if (compactAlias.length > (matches[bank]?.length ?? 0)) {
+      matches[bank] = compactAlias;
+    }
+  }
+
+  for (final pattern in bankSenderRegistry) {
+    for (final alias in pattern.aliases) {
+      final aliasTokens = _senderTokens(alias);
+      if (aliasTokens.isEmpty) continue;
+      var matched = false;
+      for (
+        var start = 0;
+        start + aliasTokens.length <= tokens.length;
+        start++
+      ) {
+        var equal = true;
+        for (var i = 0; i < aliasTokens.length; i++) {
+          if (tokens[start + i] != aliasTokens[i]) {
+            equal = false;
+            break;
+          }
+        }
+        if (equal) matched = true;
+      }
+      if (!matched) {
+        // Glued known combination in a single token:
+        // bank<alias> / <alias>bank / بانک<alias> / <alias>بانک.
+        final compactAlias = _compactSender(alias);
+        // Includes the alias itself glued into one token
+        // («پستبانک» for the «پست بانک» alias).
+        matched = tokens.any(_gluedBankForms(compactAlias).contains);
+      }
+      if (matched) note(pattern.bank, alias);
+    }
+  }
+  return matches;
+}
+
+/// True when the whole sender ID is exactly a known alias of
+/// [bank], optionally with the word bank/بانک attached
+/// (`blu`, `BluBank`, `Bank.Saman`, «بانک سامان»). Stronger than a
+/// token match (`BluPromo`, `BankMellat2`): auto-approval of a
+/// tail-less message (Blu carries no account tail) requires this
+/// exact form, because no tail can corroborate it (audit L-01).
+bool senderIsExactBankAlias(String sender, BankId bank) {
+  final compact = _compactSender(sender);
+  for (final pattern in bankSenderRegistry) {
+    if (pattern.bank != bank) continue;
+    for (final alias in pattern.aliases) {
+      final compactAlias = _compactSender(alias);
+      if (_gluedBankForms(compactAlias).contains(compact)) return true;
+    }
+  }
+  return false;
 }
 
 /// Resolves sender-alias matches to one bank. A match whose alias
@@ -495,9 +612,12 @@ BankId? _binBank(String normalizedBody) {
 BankId identifyBank({String? sender, String? body}) {
   Map<BankId, String> senderMatches = const {};
   if (sender != null && sender.trim().isNotEmpty) {
+    // Exact-token sender evidence outranks the body; substring
+    // matches are only a last display guess (audit L-01), so a
+    // body brand naming another bank wins over them.
+    final exact = _resolveSenderBank(_senderBankExactMatches(sender));
+    if (exact.bank != null) return exact.bank!;
     senderMatches = _senderBankMatches(sender);
-    final resolved = _resolveSenderBank(senderMatches);
-    if (resolved.bank != null) return resolved.bank!;
   }
   if (body != null) {
     final normalizedBody = normalizeSmsText(body).replaceAll('\u200c', ' ');
@@ -532,16 +652,16 @@ BankId identifyBank({String? sender, String? body}) {
 }
 
 /// Bank identification with an explicit confidence verdict
-/// (R-094). [confident] is true only when the evidence names one
-/// bank unambiguously:
-/// - a unique (or strictly most specific) sender-alias match, with
-///   no non-counterparty body brand naming a different bank; or
-/// - a header/signature/own-line body brand mention (score 90+)
-///   with no rival bank mention close behind it.
-/// Counterparty-only mentions, card-BIN-only matches and the
+/// (R-094, hardened by audit L-01). [confident] is true only when
+/// the SENDER ID itself names one bank unambiguously: a unique
+/// (or strictly most specific) exact-token sender-alias match,
+/// with no non-counterparty body brand naming a different bank.
+/// Body brand mentions (header/signature included), counterparty
+/// mentions, card-BIN matches, substring sender matches and the
 /// Mellat bare-format inference identify a bank for display but
-/// are never confident: they can name the other side of a
-/// transfer, or a format another bank could adopt.
+/// are never confident: anyone can copy a bank's header into a
+/// fake SMS from an unrelated sender ID, so body text alone must
+/// never ground auto-approval.
 class BankIdentification {
   const BankIdentification(this.bank, {required this.confident});
 
@@ -568,30 +688,24 @@ BankIdentification identifyBankConfidently({String? sender, String? body}) {
   }
   final senderMatches = (sender == null || sender.trim().isEmpty)
       ? const <BankId, String>{}
-      : _senderBankMatches(sender);
+      : _senderBankExactMatches(sender);
   final resolved = _resolveSenderBank(senderMatches);
   if (resolved.ambiguous) {
+    return BankIdentification(guess, confident: false);
+  }
+  final senderBank = resolved.bank;
+  // No exact sender evidence: the body may name a bank for the
+  // review screen, but that is never confident (audit L-01).
+  if (senderBank == null) {
     return BankIdentification(guess, confident: false);
   }
   final scores = body == null
       ? const <BankId, int>{}
       : _brandScores(normalizeSmsText(body).replaceAll('\u200c', ' '));
-  final senderBank = resolved.bank;
-  if (senderBank != null) {
-    final conflict = scores.entries.any(
-      (entry) => entry.key != senderBank && entry.value >= 50,
-    );
-    return BankIdentification(senderBank, confident: !conflict);
-  }
-  final ranked = scores.entries.toList()
-    ..sort((a, b) => b.value.compareTo(a.value));
-  if (ranked.isNotEmpty && ranked.first.value >= 90) {
-    final rival = ranked.length > 1 ? ranked[1].value : 0;
-    if (rival <= 10 || ranked.first.value - rival >= 30) {
-      return BankIdentification(ranked.first.key, confident: true);
-    }
-  }
-  return BankIdentification(guess, confident: false);
+  final conflict = scores.entries.any(
+    (entry) => entry.key != senderBank && entry.value >= 50,
+  );
+  return BankIdentification(senderBank, confident: !conflict);
 }
 
 bool _isMellatBareFormat(String body) {

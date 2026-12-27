@@ -20,10 +20,48 @@ import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterFragmentActivity() {
     private var smsPermissionResult: MethodChannel.Result? = null
     private var reminderPermissionResult: MethodChannel.Result? = null
+
+    // Audit R-096 L-16: SMS inbox decrypt/query work runs on a
+    // single background thread, never the Android main thread;
+    // results hop back to the UI thread for the channel reply.
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    private fun runIo(result: MethodChannel.Result, block: () -> Any?) {
+        ioExecutor.execute {
+            try {
+                val value = block()
+                runOnUiThread { result.success(value) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    result.error("io_error", e.javaClass.simpleName, null)
+                }
+            }
+        }
+    }
+
+    // Audit R-096 L-31: a second permission request must close
+    // the previous pending result instead of leaking its Future.
+    private fun claimSmsPermissionResult(result: MethodChannel.Result) {
+        smsPermissionResult?.error("superseded", "replaced by a new request", null)
+        smsPermissionResult = result
+    }
+
+    private fun claimReminderPermissionResult(result: MethodChannel.Result) {
+        reminderPermissionResult?.error(
+            "superseded", "replaced by a new request", null,
+        )
+        claimReminderPermissionResult(result)
+    }
+
+    override fun onDestroy() {
+        ioExecutor.shutdown()
+        super.onDestroy()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -111,7 +149,7 @@ class MainActivity : FlutterFragmentActivity() {
                     if (hasSmsPermission()) {
                         result.success(true)
                     } else {
-                        smsPermissionResult = result
+                        claimSmsPermissionResult(result)
                         val wanted = mutableListOf(
                             Manifest.permission.RECEIVE_SMS,
                             Manifest.permission.READ_SMS,
@@ -144,13 +182,15 @@ class MainActivity : FlutterFragmentActivity() {
                         .apply()
                     result.success(null)
                 }
-                "drainInbox" -> result.success(SmsInboxStore.drain(this))
+                "drainInbox" -> runIo(result) { SmsInboxStore.drain(this) }
                 "ackInbox" -> {
                     val args = call.arguments as? Map<*, *>
                     val ids = (args?.get("ids") as? List<*>)
                         ?.filterIsInstance<String>() ?: emptyList()
-                    SmsInboxStore.ack(this, ids)
-                    result.success(null)
+                    runIo(result) {
+                        SmsInboxStore.ack(this, ids)
+                        null
+                    }
                 }
                 "fetchInbox" -> {
                     // 3-month import (step 5.4): one page of the SMS
@@ -160,14 +200,14 @@ class MainActivity : FlutterFragmentActivity() {
                     val sinceMs = (args?.get("sinceMs") as? Number)?.toLong() ?: 0L
                     val offset = (args?.get("offset") as? Number)?.toInt() ?: 0
                     val limit = (args?.get("limit") as? Number)?.toInt() ?: 50
-                    result.success(
-                        SmsInboxStore.queryInbox(this, sinceMs, offset, limit),
-                    )
+                    runIo(result) {
+                        SmsInboxStore.queryInbox(this, sinceMs, offset, limit)
+                    }
                 }
                 "countInbox" -> {
                     val args = call.arguments as? Map<*, *>
                     val sinceMs = (args?.get("sinceMs") as? Number)?.toLong() ?: 0L
-                    result.success(SmsInboxStore.countInbox(this, sinceMs))
+                    runIo(result) { SmsInboxStore.countInbox(this, sinceMs) }
                 }
                 else -> result.notImplemented()
             }
@@ -188,7 +228,7 @@ class MainActivity : FlutterFragmentActivity() {
                     if (hasSmsPermission()) {
                         result.success(true)
                     } else {
-                        smsPermissionResult = result
+                        claimSmsPermissionResult(result)
                         ActivityCompat.requestPermissions(
                             this,
                             arrayOf(
@@ -203,7 +243,7 @@ class MainActivity : FlutterFragmentActivity() {
                     if (hasNotificationPermission()) {
                         result.success(true)
                     } else if (Build.VERSION.SDK_INT >= 33) {
-                        reminderPermissionResult = result
+                        claimReminderPermissionResult(result)
                         ActivityCompat.requestPermissions(
                             this,
                             arrayOf(Manifest.permission.POST_NOTIFICATIONS),
@@ -270,15 +310,17 @@ class MainActivity : FlutterFragmentActivity() {
                             body = map["body"] as? String ?: "",
                         )
                     }
-                    ReminderStore.sync(this, items)
-                    result.success(null)
+                    runIo(result) {
+                        ReminderStore.sync(this, items)
+                        null
+                    }
                 }
                 "hasPermission" -> result.success(hasNotificationPermission())
                 "requestPermission" -> {
                     if (hasNotificationPermission()) {
                         result.success(true)
                     } else if (Build.VERSION.SDK_INT >= 33) {
-                        reminderPermissionResult = result
+                        claimReminderPermissionResult(result)
                         ActivityCompat.requestPermissions(
                             this,
                             arrayOf(Manifest.permission.POST_NOTIFICATIONS),

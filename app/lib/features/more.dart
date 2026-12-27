@@ -753,11 +753,6 @@ class _SettingsGroupPageState extends State<SettingsGroupPage> {
       'sync' => [
         _toggle(autoSyncSetting, 'همگام‌سازی خودکار', caption: 'با Supabase'),
         _toggle(wifiOnlySetting, 'فقط با وای‌فای'),
-        _toggle(
-          offlineSimulationSetting,
-          'شبیه‌سازی آفلاین',
-          caption: 'برای آزمودن حالت بدون اینترنت',
-        ),
         SadafRow(
           title: 'پشتیبان‌گیری و خروجی',
           caption: 'فایل رمزنگاری‌شده',

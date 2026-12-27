@@ -36,6 +36,31 @@ import 'obligations_page.dart';
 import 'reminders.dart';
 import 'reminders_page.dart';
 
+/// Pending-autosave flush registry (audit R-096 L-15): the note
+/// editor registers its flush here; the shell starts it before
+/// navigating to the PIN page and awaits it before closing the
+/// database, so an auto-lock inside the 400ms debounce window
+/// cannot lose the last edit. The lock UI still appears at once.
+abstract final class NoteFlushRegistry {
+  static final _flushers = <Future<void> Function()>{};
+
+  static void register(Future<void> Function() flusher) =>
+      _flushers.add(flusher);
+
+  static void unregister(Future<void> Function() flusher) =>
+      _flushers.remove(flusher);
+
+  static Future<void> flushAll() async {
+    for (final flusher in List.of(_flushers)) {
+      try {
+        await flusher();
+      } catch (_) {
+        // Database already closing; nothing safe left to do.
+      }
+    }
+  }
+}
+
 class NotebookPage extends StatefulWidget {
   const NotebookPage({
     super.key,
@@ -69,6 +94,7 @@ class _NotebookPageState extends State<NotebookPage> {
   final _searchController = TextEditingController();
   List<NoteEntry> _entries = const [];
   bool _loading = true;
+  bool _failed = false;
   Timer? _searchDebounce;
   int _reloadGeneration = 0;
 
@@ -115,12 +141,23 @@ class _NotebookPageState extends State<NotebookPage> {
       return;
     }
     final generation = ++_reloadGeneration;
-    final entries = await service.list(filter: _filter, query: _query);
-    if (!mounted || generation != _reloadGeneration) return;
-    setState(() {
-      _entries = entries;
-      _loading = false;
-    });
+    try {
+      final entries = await service.list(filter: _filter, query: _query);
+      if (!mounted || generation != _reloadGeneration) return;
+      setState(() {
+        _entries = entries;
+        _loading = false;
+        _failed = false;
+      });
+    } catch (_) {
+      // Audit R-096 L-30: error state with retry, not an
+      // endless skeleton. No error detail (may carry data).
+      if (!mounted || generation != _reloadGeneration) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+    }
   }
 
   Future<void> _open(NoteEntry? entry, {NoteKind kind = NoteKind.text}) async {
@@ -404,6 +441,8 @@ class _NotebookPageState extends State<NotebookPage> {
     const SizedBox(height: SadafSpace.s4),
     if (_loading)
       const SadafSkeleton(bars: 3)
+    else if (_failed)
+      SadafErrorState(onRetry: _reload)
     else if (_entries.isEmpty)
       SadafEmptyState(
         icon: _filter == NoteFilter.trash
@@ -751,6 +790,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
   Timer? _saveTimer;
   bool _dirtyText = false;
   bool _leaving = false;
+  final _pendingItemWrites = <Future<void>>{};
 
   Note get _note => widget.entry.note;
   bool get _isChecklist => widget.entry.isChecklist;
@@ -767,6 +807,24 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
     for (final item in _items) {
       _controllerFor(item);
     }
+    NoteFlushRegistry.register(_flushForLock);
+  }
+
+  /// Lock-time flush (R-096 L-15): capture text synchronously
+  /// (the editor may dispose while the write runs), cancel the
+  /// debounce, write now, and await checklist item writes.
+  Future<void> _flushForLock() async {
+    _saveTimer?.cancel();
+    final title = _title.text;
+    final body = _body.text;
+    final dirty = _dirtyText && !_trashed;
+    _dirtyText = false;
+    if (dirty) {
+      await widget.service.updateText(_note.id, title: title, body: body);
+    }
+    if (_pendingItemWrites.isNotEmpty) {
+      await Future.wait(List.of(_pendingItemWrites));
+    }
   }
 
   TextEditingController _controllerFor(NoteChecklistItem item) =>
@@ -780,6 +838,7 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
 
   @override
   void dispose() {
+    NoteFlushRegistry.unregister(_flushForLock);
     _saveTimer?.cancel();
     _title.dispose();
     _body.dispose();
@@ -1161,7 +1220,9 @@ class _NoteEditorPageState extends State<NoteEditorPage> {
               ),
               onChanged: (v) {
                 setState(() {}); // checkbox label follows text
-                widget.service.updateItemText(item.id, v);
+                final write = widget.service.updateItemText(item.id, v);
+                _pendingItemWrites.add(write);
+                write.whenComplete(() => _pendingItemWrites.remove(write));
               },
               onSubmitted: (_) => _addItem(),
             ),
@@ -1214,34 +1275,31 @@ class _CheckBox extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: label,
+  Widget build(BuildContext context) => SadafTapTarget(
+    semanticLabel: label,
     checked: value,
-    button: true,
-    enabled: onChanged != null,
-    child: GestureDetector(
-      onTap: onChanged == null ? null : () => onChanged!(!value),
-      child: SizedBox(
-        width: 48,
-        height: 48,
-        child: Center(
-          child: AnimatedContainer(
-            duration: sadafDuration(context, SadafMotionToken.mid),
-            curve: SadafMotionToken.easePop,
-            width: 26,
-            height: 26,
-            decoration: BoxDecoration(
-              color: value ? SadafColor.accent : Colors.transparent,
-              borderRadius: BorderRadius.circular(SadafRadius.sm),
-              border: Border.all(
-                color: value ? SadafColor.accent : SadafColor.ink2,
-                width: 2,
-              ),
+    radius: SadafRadius.sm,
+    onTap: onChanged == null ? null : () => onChanged!(!value),
+    child: SizedBox(
+      width: 48,
+      height: 48,
+      child: Center(
+        child: AnimatedContainer(
+          duration: sadafDuration(context, SadafMotionToken.mid),
+          curve: SadafMotionToken.easePop,
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: value ? SadafColor.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(SadafRadius.sm),
+            border: Border.all(
+              color: value ? SadafColor.accent : SadafColor.ink2,
+              width: 2,
             ),
-            child: value
-                ? const Icon(Icons.check, size: 18, color: SadafColor.on)
-                : null,
           ),
+          child: value
+              ? const Icon(Icons.check, size: 18, color: SadafColor.on)
+              : null,
         ),
       ),
     ),

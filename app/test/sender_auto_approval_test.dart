@@ -6,9 +6,11 @@ import 'package:locket/features/accounting/sms_import.dart';
 import 'package:locket/features/accounting/sms_inbox.dart';
 import 'package:locket/features/accounting/sms_parser.dart';
 
-/// R-094 part 1: a new sender confidently identified as the same
-/// bank as an already-approved sender must not block transactions
-/// pending approval. Unknown/ambiguous identification still waits,
+/// R-094 part 1, hardened by audit L-01: a new sender whose ID
+/// exactly names the same bank as an already-approved sender
+/// (with tail/exact-alias corroboration) must not block
+/// transactions pending approval. Body-only, substring and
+/// numeric senders still wait,
 /// a rejected sender of that bank blocks auto-approval, revoking
 /// an auto-approved sender stops it, and an existing pending
 /// same-bank sender resolves on update without duplicates.
@@ -57,16 +59,19 @@ class _FakeInbox implements SmsInboxProvider {
 
 void main() {
   group('confident bank identification (R-094)', () {
-    test('numeric sender with bank header body is confident', () {
+    test('numeric sender with bank header body is NOT confident (L-01)', () {
+      // The body header still names the bank for the review
+      // screen, but anyone can copy a header: body-only evidence
+      // is never confident, so these queue for the owner.
       final blu = identifyBankConfidently(sender: '30001234', body: _bluBody);
       expect(blu.bank, BankId.blu);
-      expect(blu.confident, isTrue);
+      expect(blu.confident, isFalse);
       final melli = identifyBankConfidently(
         sender: '30005678',
         body: _melliBody,
       );
       expect(melli.bank, BankId.melli);
-      expect(melli.confident, isTrue);
+      expect(melli.confident, isFalse);
     });
 
     test('unique sender alias is confident even without body brand', () {
@@ -116,7 +121,7 @@ void main() {
       );
     });
 
-    test('source bank named in a transfer-in does not create ambiguity', () {
+    test('source bank named in a transfer-in: body-only, not confident', () {
       final id = identifyBankConfidently(
         sender: '30001234',
         body:
@@ -126,7 +131,7 @@ void main() {
             'موجودی: 5,000,000 ریال',
       );
       expect(id.bank, BankId.blu);
-      expect(id.confident, isTrue);
+      expect(id.confident, isFalse);
     });
 
     test('card BIN alone and bare-format inference are not confident', () {
@@ -177,11 +182,11 @@ void main() {
           (s) => s.senderId == senderId,
         );
 
-    test('new numeric Blu sender records at once, one account', () async {
+    test('new exact-alias Blu sender records at once, one account', () async {
       await approveBlu();
       final result = await processor.process([
         _sms(
-          '30001234',
+          'Blu',
           _bluVariant('۵۰۰٬۰۰۰', '۱۲٬۰۰۰٬۰۰۰'),
           DateTime.utc(2026, 12, 25),
         ),
@@ -189,7 +194,7 @@ void main() {
       expect(result.recorded, 1);
       expect(result.pendingReview, 0);
       expect(result.newPendingSenders, 0);
-      expect((await senderRow('30001234')).status, 'approved');
+      expect((await senderRow('Blu')).status, 'approved');
       expect(pendingSmsSenders.value, 0);
       expect(await db.select(db.bankTransactions).get(), hasLength(2));
       // Tail-less same-bank senders share the one account; the
@@ -198,26 +203,29 @@ void main() {
       expect(accounts, hasLength(1));
       expect(accounts.single.balanceRial, 12000000);
       // Silent-notification sender list includes the new sender.
-      expect(await notifySenderIds(db), ['30001234', 'BluBank']);
+      expect(await notifySenderIds(db), ['Blu', 'BluBank']);
     });
 
-    test('new numeric Melli sender records into the tail account', () async {
-      await processor.process([_sms('BankMelli', _melliBody)]);
-      await senders.approve('BankMelli');
-      final result = await processor.process([
-        _sms(
-          '30005678',
-          _melliBody
-              .replaceAll('-2,000,000', '-500,000')
-              .replaceAll('8,000,000', '7,500,000'),
-          DateTime.utc(2026, 12, 25),
-        ),
-      ]);
-      expect(result.recorded, 1);
-      expect((await senderRow('30005678')).status, 'approved');
-      expect(await db.select(db.bankAccounts).get(), hasLength(1));
-      expect(await db.select(db.bankTransactions).get(), hasLength(2));
-    });
+    test(
+      'new exact-alias Melli sender records into the tail account',
+      () async {
+        await processor.process([_sms('BankMelli', _melliBody)]);
+        await senders.approve('BankMelli');
+        final result = await processor.process([
+          _sms(
+            'Melli',
+            _melliBody
+                .replaceAll('-2,000,000', '-500,000')
+                .replaceAll('8,000,000', '7,500,000'),
+            DateTime.utc(2026, 12, 25),
+          ),
+        ]);
+        expect(result.recorded, 1);
+        expect((await senderRow('Melli')).status, 'approved');
+        expect(await db.select(db.bankAccounts).get(), hasLength(1));
+        expect(await db.select(db.bankTransactions).get(), hasLength(2));
+      },
+    );
 
     test('no approved sender of that bank: still pending', () async {
       await processor.process([_sms('BankMelli', _melliBody)]);
@@ -265,32 +273,33 @@ void main() {
       await processor.process([
         _sms('BluPromo', _bluVariant('۱۰۰٬۰۰۰', '۱۲٬۴۰۰٬۰۰۰')),
       ]);
-      // BluPromo was auto-approved (same bank); rejecting it is the
-      // owner saying this bank's new senders are not trusted.
+      // BluPromo is not an exact alias, so it waits pending
+      // (L-01); rejecting it is the owner saying this bank's new
+      // senders are not trusted.
       await senders.reject('BluPromo');
       final result = await processor.process([
         _sms(
-          '30001234',
+          'Blu',
           _bluVariant('۵۰۰٬۰۰۰', '۱۲٬۰۰۰٬۰۰۰'),
           DateTime.utc(2026, 12, 26),
         ),
       ]);
       expect(result.recorded, 0);
       expect(result.pendingReview, 1);
-      expect((await senderRow('30001234')).status, 'pending');
+      expect((await senderRow('Blu')).status, 'pending');
     });
 
     test('revoking an auto-approved sender stops it and its bank', () async {
       await approveBlu();
       await processor.process([
-        _sms('30001234', _bluVariant('۵۰۰٬۰۰۰', '۱۲٬۰۰۰٬۰۰۰')),
+        _sms('Blu', _bluVariant('۵۰۰٬۰۰۰', '۱۲٬۰۰۰٬۰۰۰')),
       ]);
-      expect((await senderRow('30001234')).status, 'approved');
-      await senders.revoke('30001234');
-      expect((await senderRow('30001234')).status, 'rejected');
+      expect((await senderRow('Blu')).status, 'approved');
+      await senders.revoke('Blu');
+      expect((await senderRow('Blu')).status, 'rejected');
       final again = await processor.process([
         _sms(
-          '30001234',
+          'Blu',
           _bluVariant('۲۰۰٬۰۰۰', '۱۱٬۸۰۰٬۰۰۰'),
           DateTime.utc(2026, 12, 27),
         ),
@@ -300,13 +309,13 @@ void main() {
       // Another new Blu sender no longer auto-approves either.
       final other = await processor.process([
         _sms(
-          '30007777',
+          'بلوبانک',
           _bluVariant('۱۰۰٬۰۰۰', '۱۱٬۷۰۰٬۰۰۰'),
           DateTime.utc(2026, 12, 28),
         ),
       ]);
       expect(other.pendingReview, 1);
-      expect((await senderRow('30007777')).status, 'pending');
+      expect((await senderRow('بلوبانک')).status, 'pending');
       // History stays: the two recorded transactions are untouched.
       expect(await db.select(db.bankTransactions).get(), hasLength(2));
     });
@@ -316,19 +325,19 @@ void main() {
       () async {
         await approveBlu();
         final welcome = await processor.process([
-          _sms('30001234', 'بلوبانک\nبه بلوبانک خوش آمدید'),
+          _sms('Blu', 'بلوبانک\nبه بلوبانک خوش آمدید'),
         ]);
         expect(welcome.recorded, 0);
-        expect((await senderRow('30001234')).status, 'pending');
+        expect((await senderRow('Blu')).status, 'pending');
         final tx = await processor.process([
           _sms(
-            '30001234',
+            'Blu',
             _bluVariant('۵۰۰٬۰۰۰', '۱۲٬۰۰۰٬۰۰۰'),
             DateTime.utc(2026, 12, 25),
           ),
         ]);
         expect(tx.recorded, 1);
-        expect((await senderRow('30001234')).status, 'approved');
+        expect((await senderRow('Blu')).status, 'approved');
         expect(pendingSmsSenders.value, 0);
       },
     );
@@ -337,7 +346,7 @@ void main() {
       'existing pending resolves on its next confident SMS, held too',
       () async {
         // Pending first (no approved Blu yet), then sibling approved.
-        await processor.process([_sms('30001234', _bluBody)]);
+        await processor.process([_sms('Blu', _bluBody)]);
         await processor.process([
           _sms(
             'BluBank',
@@ -346,21 +355,21 @@ void main() {
           ),
         ]);
         await senders.approve('BluBank');
-        expect((await senderRow('30001234')).status, 'pending');
+        expect((await senderRow('Blu')).status, 'pending');
         final result = await processor.process([
           _sms(
-            '30001234',
+            'Blu',
             _bluVariant('۵۰۰٬۰۰۰', '۱۱٬۹۰۰٬۰۰۰'),
             DateTime.utc(2026, 12, 26),
           ),
         ]);
         // Held item + current item both recorded, exactly once.
         expect(result.recorded, 2);
-        expect((await senderRow('30001234')).status, 'approved');
+        expect((await senderRow('Blu')).status, 'approved');
         expect(await db.select(db.bankTransactions).get(), hasLength(3));
         final dup = await processor.process([
           _sms(
-            '30001234',
+            'Blu',
             _bluVariant('۵۰۰٬۰۰۰', '۱۱٬۹۰۰٬۰۰۰'),
             DateTime.utc(2026, 12, 26),
           ),
@@ -371,7 +380,7 @@ void main() {
     );
 
     test('update sweep resolves existing pending, no duplicates', () async {
-      await processor.process([_sms('30001234', _bluBody)]);
+      await processor.process([_sms('Blu', _bluBody)]);
       await processor.process([
         _sms(
           'BluBank',
@@ -382,20 +391,20 @@ void main() {
       await senders.approve('BluBank');
       final resolved = await senders.resolvePendingSameBankSendersOnce();
       expect(resolved, 1);
-      expect((await senderRow('30001234')).status, 'approved');
+      expect((await senderRow('Blu')).status, 'approved');
       expect(await db.select(db.bankTransactions).get(), hasLength(2));
       expect(await db.select(db.bankAccounts).get(), hasLength(1));
       expect(pendingSmsSenders.value, 0);
       // One-time: a second run changes nothing, and re-scanning
       // the same SMS is a fingerprint duplicate, not a new record.
       expect(await senders.resolvePendingSameBankSendersOnce(), 0);
-      final dup = await processor.process([_sms('30001234', _bluBody)]);
+      final dup = await processor.process([_sms('Blu', _bluBody)]);
       expect(dup.duplicates, 1);
       expect(await db.select(db.bankTransactions).get(), hasLength(2));
     });
 
     test('update sweep respects rejected and unknown guards', () async {
-      await processor.process([_sms('30001234', _bluBody)]);
+      await processor.process([_sms('Blu', _bluBody)]);
       await approveBlu();
       await processor.process([
         _sms(
@@ -413,22 +422,22 @@ void main() {
         ),
       ]);
       expect(await senders.resolvePendingSameBankSendersOnce(), 0);
-      expect((await senderRow('30001234')).status, 'pending');
+      expect((await senderRow('Blu')).status, 'pending');
       expect((await senderRow('30009999')).status, 'pending');
-      // Only the approved BluBank item and the auto-approved-then-
-      // rejected BluPromo history; the sweep added nothing.
-      expect(await db.select(db.bankTransactions).get(), hasLength(2));
+      // Only the approved BluBank item; BluPromo never recorded
+      // and the sweep added nothing.
+      expect(await db.select(db.bankTransactions).get(), hasLength(1));
     });
 
     test('update sweep does not rerun after owner restores a sender', () async {
-      await processor.process([_sms('30001234', _bluBody)]);
+      await processor.process([_sms('Blu', _bluBody)]);
       await approveBlu();
       expect(await senders.resolvePendingSameBankSendersOnce(), 1);
-      await senders.revoke('30001234');
-      await senders.restore('30001234');
-      expect((await senderRow('30001234')).status, 'pending');
+      await senders.revoke('Blu');
+      await senders.restore('Blu');
+      expect((await senderRow('Blu')).status, 'pending');
       expect(await senders.resolvePendingSameBankSendersOnce(), 0);
-      expect((await senderRow('30001234')).status, 'pending');
+      expect((await senderRow('Blu')).status, 'pending');
     });
 
     test('import auto-approves new same-bank sender', () async {
@@ -438,7 +447,7 @@ void main() {
         db,
         _FakeInbox([
           _sms(
-            '30001234',
+            'Blu',
             _bluVariant('۵۰۰٬۰۰۰', '۱۲٬۰۰۰٬۰۰۰'),
             DateTime(2026, 12, 26),
           ),
@@ -447,22 +456,22 @@ void main() {
       expect(result.imported, 1);
       expect(result.newPendingSenders, 0);
       expect(result.pendingItems, 0);
-      expect((await senderRow('30001234')).status, 'approved');
+      expect((await senderRow('Blu')).status, 'approved');
     });
 
     test(
       'import re-scan resolves existing pending from raw evidence',
       () async {
-        await processor.process([_sms('30001234', _bluBody)]);
+        await processor.process([_sms('Blu', _bluBody)]);
         await approveBlu();
-        expect((await senderRow('30001234')).status, 'pending');
+        expect((await senderRow('Blu')).status, 'pending');
         final result = await SmsImportService(
           db,
-          _FakeInbox([_sms('30001234', _bluBody, DateTime(2026, 12, 24, 11))]),
+          _FakeInbox([_sms('Blu', _bluBody, DateTime(2026, 12, 24, 11))]),
         ).run(now: DateTime(2026, 12, 27, 12));
         expect(result.duplicates, 1);
         expect(result.imported, 1);
-        expect((await senderRow('30001234')).status, 'approved');
+        expect((await senderRow('Blu')).status, 'approved');
         expect(await db.select(db.bankTransactions).get(), hasLength(2));
       },
     );

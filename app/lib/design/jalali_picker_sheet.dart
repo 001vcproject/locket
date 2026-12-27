@@ -194,24 +194,17 @@ class _JalaliPickerSheetState extends State<JalaliPickerSheet> {
     );
   }
 
-  Widget _yearStep(String label, VoidCallback onTap) => Semantics(
-    button: true,
-    label: label,
-    child: GestureDetector(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: SadafSpace.s3,
-          vertical: SadafSpace.s2,
-        ),
-        child: Text(
-          label,
-          style: sadafText(
-            SadafType.sm,
-            FontWeight.w700,
-            SadafColor.accentText,
-          ),
-        ),
+  Widget _yearStep(String label, VoidCallback onTap) => SadafTapTarget(
+    onTap: onTap,
+    semanticLabel: label,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: SadafSpace.s3,
+        vertical: SadafSpace.s2,
+      ),
+      child: Text(
+        label,
+        style: sadafText(SadafType.sm, FontWeight.w700, SadafColor.accentText),
       ),
     ),
   );
@@ -221,34 +214,32 @@ class _JalaliPickerSheetState extends State<JalaliPickerSheet> {
     if (day < 1 || day > days) return const SizedBox(height: 44);
     final selected = day == _day;
     final weekday = jalaliWeekdayHeaders[index % 7];
-    return Semantics(
-      button: true,
+    return SadafTapTarget(
       selected: selected,
-      label:
+      semanticLabel:
           '$weekday ${toPersianDigits('$day')} '
           '${JalaliDate.monthNames[_month - 1]} ${toPersianDigits('$_year')}',
-      child: GestureDetector(
-        onTap: () {
-          SadafHaptic.tick();
-          setState(() => _day = day);
-        },
-        child: Container(
-          key: ValueKey('jalali-day-$day'),
-          height: 44,
-          margin: const EdgeInsets.all(2),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: selected ? SadafColor.ink : SadafColor.surface,
-            border: Border.all(color: SadafColor.edge),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            toPersianDigits('$day'),
-            style: sadafText(
-              SadafType.body,
-              selected ? FontWeight.w800 : FontWeight.w500,
-              selected ? SadafColor.on : SadafColor.ink,
-            ),
+      radius: SadafRadius.pill,
+      onTap: () {
+        SadafHaptic.tick();
+        setState(() => _day = day);
+      },
+      child: Container(
+        key: ValueKey('jalali-day-$day'),
+        height: 44,
+        margin: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected ? SadafColor.ink : SadafColor.surface,
+          border: Border.all(color: SadafColor.edge),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          toPersianDigits('$day'),
+          style: sadafText(
+            SadafType.body,
+            selected ? FontWeight.w800 : FontWeight.w500,
+            selected ? SadafColor.on : SadafColor.ink,
           ),
         ),
       ),

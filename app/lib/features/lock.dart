@@ -312,8 +312,10 @@ class _PinLockPageState extends State<PinLockPage> {
             }
             await syncReceiverPrefs(database, platform: platform);
           }
-        } catch (_) {
+        } catch (e) {
           // Retried on the next unlock; inbox files stay encrypted.
+          // Audit L-30: record the failure kind (no message data).
+          debugPrint('sms drain deferred: ${e.runtimeType}');
         }
       }());
       if (!mounted) return;

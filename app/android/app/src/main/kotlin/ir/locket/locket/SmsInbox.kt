@@ -74,8 +74,90 @@ object SmsInboxStore {
     private fun dir(context: Context): File =
         File(context.filesDir, "sms_inbox").apply { mkdirs() }
 
+    // Audit R-096 L-17: bounded retention for the encrypted
+    // inbox -- at most 500 entries, none older than 30 days.
+    // The catch-up inbox scan covers anything pruned here.
+    private fun prune(context: Context) {
+        val files = dir(context).listFiles()
+            ?.filter { it.name.endsWith(".enc") }
+            ?.sortedBy { it.lastModified() }
+            ?: return
+        val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        val alive = files.filter { file ->
+            if (file.lastModified() < cutoff) {
+                file.delete()
+                false
+            } else {
+                true
+            }
+        }
+        // Keep room for the entry about to be written.
+        alive.dropLast(499).forEach { it.delete() }
+    }
+
+    /**
+     * Conservative native filter (audit R-096 L-17): store only
+     * approved senders (mirrored by Dart), known bank sender IDs,
+     * OTP-shaped messages (needed for purchase enrichment,
+     * R-030), or messages with a digit plus a bank word. Personal
+     * messages never touch disk.
+     */
+    fun shouldStore(
+        sender: String,
+        body: String,
+        approvedSenders: Set<String>,
+    ): Boolean {
+        if (sender in approvedSenders) return true
+        val senderLower = sender.lowercase()
+        val bankSenders = listOf(
+            "bank", "blu", "melli", "mellat", "tejarat", "sepah",
+            "refah", "saderat", "parsian", "pasargad", "saman",
+            "shahr", "ayandeh", "dey", "maskan", "keshavarzi",
+            "karafarin", "sina", "resalat", "mehr", "dima",
+            "بانک", "بلو", "ملی", "ملت", "تجارت", "سپه", "رفاه",
+            "صادرات", "پارسیان", "پاسارگاد", "سامان", "شهر",
+            "آینده", "مسکن", "کشاورزی", "کارآفرین", "سینا",
+            "رسالت", "مهر",
+        )
+        // Exact-ish sender match: a personal mobile number or an
+        // unrelated alpha ID containing a substring must not pass
+        // on sender alone unless it looks like a bank ID.
+        val senderIsBank = bankSenders.any { token ->
+            senderLower == token ||
+                senderLower.startsWith(token) ||
+                senderLower.endsWith(token)
+        }
+        val normalized = body.map { ch ->
+            when (ch) {
+                in '۰'..'۹' -> '0' + (ch - '۰')
+                in '٠'..'٩' -> '0' + (ch - '٠')
+                else -> ch
+            }
+        }.joinToString("")
+        val hasDigit = normalized.any { it.isDigit() }
+        if (!hasDigit) return senderIsBank
+        val otpWords = listOf(
+            "رمز پویا", "رمز یکبار", "رمز یک بار", "رمز یک‌بار",
+            "کد تایید", "کد تأیید", "کد فعالسازی", "کد فعال‌سازی",
+            "کد خرید", "رمز دوم",
+        )
+        if (otpWords.any { body.contains(it) }) return true
+        if (Regex("رمز[:：\\s]*[0-9]{4,}").containsMatchIn(normalized)) {
+            return true
+        }
+        if (senderIsBank) return true
+        val bankWords = listOf(
+            "واریز", "برداشت", "موجودی", "مانده", "حساب", "کارت",
+            "خرید", "پرداخت", "انتقال", "کارمزد", "بانک", "ریال",
+            "تومان", "سپرده", "قسط", "چک", "تراکنش", "پایانه",
+            "شبا", "ساتنا", "پایا", "پل",
+        )
+        return bankWords.any { body.contains(it) }
+    }
+
     /** Encrypts one assembled message; envelope is iv.ciphertext. */
     fun store(context: Context, sender: String, body: String, receivedAt: Long) {
+        prune(context)
         val payload = JSONObject()
             .put("sender", sender)
             .put("body", body)
@@ -185,6 +267,10 @@ object SmsInboxStore {
         // telephony provider, so page with that on every version.
         val safeLimit = limit.coerceIn(1, 500)
         val safeOffset = offset.coerceAtLeast(0)
+        // Audit R-096 L-31: some providers reject LIMIT in the
+        // sort order with more than SecurityException. Fall back
+        // to a plain query and page with moveToPosition.
+        var pagedByProvider = true
         val cursor = try {
             context.contentResolver.query(
                 uri, projection, selection, selectionArgs,
@@ -193,13 +279,26 @@ object SmsInboxStore {
             )
         } catch (_: SecurityException) {
             return emptyList()
+        } catch (_: Exception) {
+            pagedByProvider = false
+            try {
+                context.contentResolver.query(
+                    uri, projection, selection, selectionArgs,
+                    "${Telephony.Sms.DATE} ASC, ${Telephony.Sms._ID} ASC",
+                )
+            } catch (_: Exception) {
+                return emptyList()
+            }
         } ?: return emptyList()
         val result = mutableListOf<Map<String, Any>>()
         cursor.use {
             val addressAt = it.getColumnIndex(Telephony.Sms.ADDRESS)
             val bodyAt = it.getColumnIndex(Telephony.Sms.BODY)
             val dateAt = it.getColumnIndex(Telephony.Sms.DATE)
-            while (it.moveToNext()) {
+            if (!pagedByProvider && safeOffset > 0) {
+                if (!it.moveToPosition(safeOffset - 1)) return result
+            }
+            while (it.moveToNext() && result.size < safeLimit) {
                 val sender = if (addressAt >= 0) it.getString(addressAt) else null
                 val body = if (bodyAt >= 0) it.getString(bodyAt) else null
                 if (sender.isNullOrEmpty() || body.isNullOrEmpty()) continue
@@ -225,7 +324,7 @@ object SmsInboxStore {
                 arrayOf(sinceMs.toString()),
                 null,
             )
-        } catch (_: SecurityException) {
+        } catch (_: Exception) {
             return null
         } ?: return null
         return cursor.use { it.count }
@@ -269,8 +368,17 @@ class SmsReceiver : BroadcastReceiver() {
             bySender.getOrPut(sender) { StringBuilder() }.append(part)
             stamps.putIfAbsent(sender, message.timestampMillis)
         }
+        val approvedSenders =
+            prefs.getStringSet(SmsInboxStore.PREF_NOTIFY_SENDERS, emptySet())
+                ?: emptySet()
         for ((sender, body) in bySender) {
             if (body.isEmpty()) continue
+            // Audit R-096 L-17: personal/non-bank SMS is not
+            // stored at all; the catch-up scan is the backstop
+            // for anything this conservative filter misses.
+            if (!SmsInboxStore.shouldStore(sender, body.toString(), approvedSenders)) {
+                continue
+            }
             try {
                 SmsInboxStore.store(
                     context, sender, body.toString(),

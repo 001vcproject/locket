@@ -308,6 +308,49 @@ class PersonTotals {
   int get netRial => owedToMeRial - iOweRial;
 }
 
+/// Reason prefixes a confirmed link stamps on a transaction
+/// (step 6.4). Shared by transaction linking (stamp/unstamp) and
+/// obligation deletion (audit L-09: deleting a linked obligation
+/// must take its stamp back too).
+const linkReasonPrefixes = [
+  'پرداخت قسط «',
+  'دریافت قسط «',
+  'تسویه بدهی «',
+  'دریافت طلب «',
+  'پرداخت چک «',
+  'وصول چک «',
+  'پرداخت «',
+];
+
+/// Takes back the category/reason a link stamped on a
+/// transaction, only where the link itself set them
+/// ([BankTransaction.categorySource] 'link' / a link reason
+/// prefix); owner-set values stay.
+Future<void> unstampLinkedTransaction(
+  LocketDatabase db,
+  String transactionId, {
+  required DateTime now,
+}) async {
+  final tx = await (db.select(
+    db.bankTransactions,
+  )..where((t) => t.id.equals(transactionId))).getSingleOrNull();
+  if (tx == null) return;
+  final clearCategory = tx.categorySource == 'link';
+  final clearReason =
+      tx.reason != null && linkReasonPrefixes.any(tx.reason!.startsWith);
+  if (!clearCategory && !clearReason) return;
+  await (db.update(
+    db.bankTransactions,
+  )..where((t) => t.id.equals(transactionId))).write(
+    BankTransactionsCompanion(
+      categoryId: clearCategory ? const Value(null) : const Value.absent(),
+      categorySource: clearCategory ? const Value(null) : const Value.absent(),
+      reason: clearReason ? const Value(null) : const Value.absent(),
+      updatedAt: Value(now),
+    ),
+  );
+}
+
 class ObligationsService {
   ObligationsService(
     this.db, {
@@ -547,9 +590,33 @@ class ObligationsService {
   Future<void> delete(String id) async {
     final entry = await get(id);
     final now = _clock();
-    await (db.update(db.obligations)..where((t) => t.id.equals(id))).write(
-      ObligationsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
-    );
+    // Audit L-09: the payments die with the obligation, in one
+    // transaction, and bank-linked transactions lose the link's
+    // category/reason stamp. Before this, a surviving payment
+    // row made its transaction look unlinked in the UI yet
+    // refuse every re-link as "already linked", forever.
+    await db.transaction(() async {
+      final payments = await (db.select(
+        db.obligationPayments,
+      )..where((t) => t.obligationId.equals(id) & t.deletedAt.isNull())).get();
+      await (db.update(db.obligations)..where((t) => t.id.equals(id))).write(
+        ObligationsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
+      );
+      await (db.update(
+        db.obligationPayments,
+      )..where((t) => t.obligationId.equals(id) & t.deletedAt.isNull())).write(
+        ObligationPaymentsCompanion(
+          deletedAt: Value(now),
+          updatedAt: Value(now),
+        ),
+      );
+      for (final payment in payments) {
+        final txId = payment.linkedTransactionId;
+        if (payment.settleKind == 'bank' && txId != null) {
+          await unstampLinkedTransaction(db, txId, now: now);
+        }
+      }
+    });
     final reminderId = entry?.obligation.reminderId;
     if (reminderId != null) await _reminders.delete(reminderId);
     await refreshBadge();
@@ -650,7 +717,19 @@ class ObligationsService {
                   t.deletedAt.isNull(),
             ))
             .get();
-    if (already.isNotEmpty) {
+    // Audit L-09 legacy orphans: a payment whose obligation was
+    // deleted before payments died with it must not block
+    // re-linking the transaction.
+    var blocking = false;
+    for (final payment in already) {
+      final owner =
+          await (db.select(db.obligations)..where(
+                (t) => t.id.equals(payment.obligationId) & t.deletedAt.isNull(),
+              ))
+              .getSingleOrNull();
+      if (owner != null) blocking = true;
+    }
+    if (blocking) {
       throw StateError('transaction is already linked to an obligation');
     }
     final now = _clock();

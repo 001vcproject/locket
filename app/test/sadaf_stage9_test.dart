@@ -200,19 +200,20 @@ void main() {
     expect(find.text('تلاش دوباره'), findsOneWidget);
   });
 
-  testWidgets('form resend shows on register and reset (S02/S03)', (
-    tester,
-  ) async {
+  testWidgets('no email promise on register or reset (L-19)', (tester) async {
     await tester.pumpWidget(_app(AuthPage(service: _Auth())));
     await tester.pumpAndSettle();
     expect(find.text('فرستادن دوباره ایمیل تأیید'), findsNothing);
     await tester.tap(find.text('ثبت‌نام'));
     await tester.pumpAndSettle();
-    expect(find.text('فرستادن دوباره ایمیل تأیید'), findsOneWidget);
+    expect(find.text('فرستادن دوباره ایمیل تأیید'), findsNothing);
     await tester.tap(find.text('بازیابی رمز'));
     await tester.pumpAndSettle();
-    expect(find.text('فرستادن پیوند بازیابی'), findsOneWidget);
-    expect(find.text('فرستادن دوباره ایمیل تأیید'), findsOneWidget);
+    // No send button: the tab explains the recovery key instead.
+    expect(find.text('فرستادن پیوند بازیابی'), findsNothing);
+    expect(find.text('فرستادن دوباره ایمیل تأیید'), findsNothing);
+    expect(find.textContaining('ایمیلی فرستاده نمی‌شود'), findsOneWidget);
+    expect(find.textContaining('کلید بازیابی'), findsWidgets);
   });
 
   testWidgets('unconfigured account page is just the banner (S04)', (

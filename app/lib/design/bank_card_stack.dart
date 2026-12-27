@@ -6,6 +6,8 @@
 // owning screen). Reduced motion: fan jumps, tap cross-cuts.
 import 'package:material_ui/material_ui.dart';
 
+import '../core/money.dart' show toPersianDigits;
+import 'components.dart';
 import 'motion.dart';
 import 'tokens.dart';
 
@@ -14,11 +16,16 @@ class SadafBankCardStack extends StatefulWidget {
     super.key,
     required this.cards,
     required this.onTapCard,
+    this.cardLabels = const [],
   });
 
   /// One 204-high bank card per account, top card first.
   final List<Widget> cards;
   final ValueChanged<int> onTapCard;
+
+  /// Screen-reader label per card (bank name); falls back to a
+  /// numbered generic label (audit R-096 L-13).
+  final List<String> cardLabels;
 
   @override
   State<SadafBankCardStack> createState() => _SadafBankCardStackState();
@@ -80,44 +87,56 @@ class _SadafBankCardStackState extends State<SadafBankCardStack>
     _fan.reduceMotion = sadafReduceMotion(context);
     final n = widget.cards.length;
     if (n == 0) return const SizedBox.shrink();
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onVerticalDragDown: _down,
-      onVerticalDragUpdate: _update,
-      onVerticalDragEnd: _end,
-      onVerticalDragCancel: () => _fan.animateTo(_fan.value > 50 ? 100 : 0),
-      child: AnimatedBuilder(
-        animation: _fan,
-        builder: (context, _) {
-          final q = (_fan.value / 100).clamp(0.0, 1.0);
-          final step = SadafSize.peek + (146 - SadafSize.peek) * q;
-          return SizedBox(
-            height: SadafSize.cardH + (n - 1) * step,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                // First account peeks at the top; the last card
-                // is the front card, painted on top.
-                for (var i = 0; i < n; i++)
-                  Positioned(
-                    top: i * step,
-                    left: 0,
-                    right: 0,
-                    child: RepaintBoundary(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          SadafHaptic.tap();
-                          widget.onTapCard(i);
-                        },
-                        child: widget.cards[i],
+    // Audit R-096 L-13: the fan drag gets a keyboard equivalent
+    // (focus the stack, Enter toggles open/closed); each card
+    // below is its own focusable tap target.
+    return SadafTapTarget(
+      semanticLabel: 'باز و بسته کردن کارت‌های بانکی',
+      radius: SadafRadius.xl,
+      excludeChildSemantics: false,
+      onTap: () => _fan.animateTo(_fan.value > 50 ? 0 : 100),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onVerticalDragDown: _down,
+        onVerticalDragUpdate: _update,
+        onVerticalDragEnd: _end,
+        onVerticalDragCancel: () => _fan.animateTo(_fan.value > 50 ? 100 : 0),
+        child: AnimatedBuilder(
+          animation: _fan,
+          builder: (context, _) {
+            final q = (_fan.value / 100).clamp(0.0, 1.0);
+            final step = SadafSize.peek + (146 - SadafSize.peek) * q;
+            return SizedBox(
+              height: SadafSize.cardH + (n - 1) * step,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  // First account peeks at the top; the last card
+                  // is the front card, painted on top.
+                  for (var i = 0; i < n; i++)
+                    Positioned(
+                      top: i * step,
+                      left: 0,
+                      right: 0,
+                      child: RepaintBoundary(
+                        child: SadafTapTarget(
+                          semanticLabel: i < widget.cardLabels.length
+                              ? widget.cardLabels[i]
+                              : 'حساب بانکی ${toPersianDigits('${i + 1}')}',
+                          radius: SadafRadius.xl,
+                          onTap: () {
+                            SadafHaptic.tap();
+                            widget.onTapCard(i);
+                          },
+                          child: widget.cards[i],
+                        ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          );
-        },
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }

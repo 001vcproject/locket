@@ -263,6 +263,10 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
     // clipboard's own timed clear still applies. Manual lock
     // (button / Ctrl+L) clears immediately.
     if (clearClipboard) unawaited(vaultClipboard.clearNow());
+    // Audit R-096 L-15: start flushing pending note autosaves
+    // now (text captured synchronously) but do not await here --
+    // the PIN page below must appear immediately.
+    final noteFlush = NoteFlushRegistry.flushAll();
     // Navigate first (8.6): the unlocked UI must not stay visible
     // and interactive while settings flush and the DB closes.
     // Remove every route below the PIN page (phase-7 audit):
@@ -278,6 +282,8 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
     );
     await SettingsPersistence.flush();
     SettingsPersistence.detach();
+    // Await the note flush started above before closing the DB.
+    await noteFlush;
     await widget.database?.close();
   }
 
@@ -379,8 +385,10 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
     ];
     for (var i = 0; i < 5; i++) {
       if (physical == digits[i] || physical == numpad[i]) {
-        Navigator.of(context).popUntil((route) => route.isFirst);
-        _selectTab(i);
+        // Audit R-096 L-15: go through maybePop so a dirty
+        // editor can ask before its edit is discarded; the old
+        // popUntil threw it away silently.
+        _popToTab(i);
         return true;
       }
     }
@@ -393,6 +401,21 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
       return true;
     }
     return false;
+  }
+
+  Future<void> _popToTab(int i) async {
+    final navigator = Navigator.of(context);
+    while (navigator.canPop()) {
+      final popped = await navigator.maybePop();
+      if (!mounted) return;
+      if (!popped) {
+        // A guard intercepted (dirty-editor sheet or the note
+        // editor's flush-then-pop): it owns the route now, so
+        // the tab switch is abandoned rather than forced.
+        return;
+      }
+    }
+    if (mounted) _selectTab(i);
   }
 
   void _openSearch() {
@@ -477,10 +500,9 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
                           // Tab change is fade-through only
                           // (MOTION.md everyday motion): one page
                           // on screen, no ghosting, no slide. The
-                          // fade is sequential (R-094 part 3): the
-                          // outgoing tab finishes fading out before
-                          // the incoming one starts, so the two
-                          // pages' texts never overlap translucent.
+                          // incoming tab fades in immediately
+                          // (R-096 L-12); IndexedStack paints only
+                          // it, so texts never overlap.
                           AnimatedOpacity(
                             key: ValueKey('tab$i-$_appliedRevision'),
                             opacity: i == _tab ? 1 : 0,
@@ -488,8 +510,13 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
                               context,
                               SadafEveryday.tabFade,
                             ),
+                            // Audit R-096 L-12: IndexedStack never
+                            // paints the outgoing tab, so the old
+                            // sequential interval left the centre
+                            // blank for half the fade. Incoming
+                            // fades in from frame one.
                             curve: i == _tab
-                                ? const Interval(0.5, 1, curve: Curves.easeOut)
+                                ? Curves.easeOut
                                 : const Interval(0, 0.45, curve: Curves.easeIn),
                             // Each tab owns its scroll position:
                             // the shared primary controller made

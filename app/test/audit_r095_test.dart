@@ -91,9 +91,11 @@ void main() {
     for (final sender in ['30001234', 'BluBank', 'BankMellat', '90006503']) {
       expect(isPersonalMobileSender(sender), isFalse, reason: sender);
     }
+    // Audit L-01: a numeric sender with a copied bank header is
+    // a display guess only, never confident.
     expect(
       identifyBankConfidently(sender: '30001234', body: body).confident,
-      isTrue,
+      isFalse,
     );
   });
 

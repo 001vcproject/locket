@@ -150,20 +150,45 @@ object ReminderStore {
         for (old in load(context)) {
             alarmManager.cancel(pendingIntent(context, old.id))
         }
-        val future = items.filter { it.fireAtMs > System.currentTimeMillis() }
-        save(context, future)
+        // Audit R-096 L-18: a due-but-undelivered item still in
+        // the mirrored list must not be cancelled and dropped;
+        // keep the last 24h so schedule() can deliver it now.
+        val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+        save(context, items.filter { it.fireAtMs > cutoff })
         schedule(context)
     }
 
-    /** (Re)schedules every stored future item. Boot-safe. */
+    /**
+     * (Re)schedules every stored future item. Boot-safe.
+     * Audit R-096 L-18: items that came due while the phone was
+     * off (within 24h) notify immediately instead of vanishing;
+     * older ones are dropped as stale. Delivered items are
+     * removed first, so a second schedule() cannot re-notify.
+     */
     fun schedule(context: Context) {
         val alarmManager =
             context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val exact = Build.VERSION.SDK_INT < 31 ||
             alarmManager.canScheduleExactAlarms()
         val now = System.currentTimeMillis()
-        for (item in load(context)) {
-            if (item.fireAtMs <= now) continue
+        val items = load(context)
+        val future = items.filter { it.fireAtMs > now }
+        if (future.size != items.size) {
+            save(context, future)
+            for (item in items) {
+                if (item.fireAtMs <= now &&
+                    item.fireAtMs > now - 24L * 60 * 60 * 1000
+                ) {
+                    try {
+                        notify(context, item)
+                    } catch (_: Exception) {
+                        // Notification permission revoked; the
+                        // in-app list remains the source of truth.
+                    }
+                }
+            }
+        }
+        for (item in future) {
             val pending = pendingIntent(context, item.id)
             if (exact) {
                 alarmManager.setExactAndAllowWhileIdle(

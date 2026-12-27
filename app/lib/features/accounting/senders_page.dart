@@ -240,25 +240,22 @@ class _SmsSendersPageState extends State<SmsSendersPage> {
     captionMaxLines: 6,
     icon: Icons.check_circle_outline,
     tone: SadafTone.pos,
-    trailing: Semantics(
-      button: true,
-      label: 'لغو تأیید ${item.sender.senderId}',
-      child: GestureDetector(
-        onTap: _busy
-            ? null
-            : () => _act((s) async {
-                await s.revoke(item.sender.senderId);
-                return 'تأیید فرستنده لغو شد؛ ردیابی متوقف شد.';
-              }),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: SadafSpace.s2,
-            vertical: SadafSpace.s2,
-          ),
-          child: Text(
-            'لغو تأیید',
-            style: sadafText(SadafType.sm, FontWeight.w700, SadafColor.neg),
-          ),
+    trailing: SadafTapTarget(
+      semanticLabel: 'لغو تأیید ${item.sender.senderId}',
+      onTap: _busy
+          ? null
+          : () => _act((s) async {
+              await s.revoke(item.sender.senderId);
+              return 'تأیید فرستنده لغو شد؛ ردیابی متوقف شد.';
+            }),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: SadafSpace.s2,
+          vertical: SadafSpace.s2,
+        ),
+        child: Text(
+          'لغو تأیید',
+          style: sadafText(SadafType.sm, FontWeight.w700, SadafColor.neg),
         ),
       ),
     ),

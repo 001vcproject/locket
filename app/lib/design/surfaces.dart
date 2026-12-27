@@ -309,10 +309,12 @@ class SadafBankCard extends StatelessWidget {
       ),
     );
     if (onTap == null) return card;
-    return Semantics(
-      button: true,
-      label: bankName,
-      child: GestureDetector(onTap: onTap, child: card),
+    // Audit R-096 L-13: keyboard-focusable, Enter activates.
+    return SadafTapTarget(
+      onTap: onTap,
+      semanticLabel: bankName,
+      radius: SadafRadius.xl,
+      child: card,
     );
   }
 }
@@ -929,6 +931,93 @@ Future<T?> showSadafSheet<T>(
   );
 }
 
+/// Unsaved-changes guard for editors (audit R-096 L-15): when
+/// [dirty], back/Esc/maybePop asks before discarding instead of
+/// silently dropping the edit (a freshly generated vault secret
+/// included). Nothing is persisted by the guard itself -- the
+/// draft stays in memory only. [allowPop] is set by the editor
+/// after a successful save so its own pop is not blocked.
+class SadafDirtyGuard extends StatefulWidget {
+  const SadafDirtyGuard({
+    super.key,
+    required this.dirty,
+    required this.child,
+    this.allowPop = false,
+  });
+  final bool dirty;
+  final bool allowPop;
+  final Widget child;
+  @override
+  State<SadafDirtyGuard> createState() => _SadafDirtyGuardState();
+}
+
+class _SadafDirtyGuardState extends State<SadafDirtyGuard> {
+  bool _confirmed = false;
+  bool _asking = false;
+
+  Future<void> _ask() async {
+    if (_asking) return;
+    _asking = true;
+    final discard = await showSadafSheet<bool>(
+      context,
+      semanticLabel: 'دور ریختن تغییرات؟',
+      child: Builder(
+        builder: (sheetContext) => Padding(
+          padding: const EdgeInsets.fromLTRB(
+            SadafSpace.s4,
+            0,
+            SadafSpace.s4,
+            SadafSpace.s5,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'دور ریختن تغییرات؟',
+                style: _t(SadafType.title, FontWeight.w800, SadafColor.ink),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              Text(
+                'تغییرات ذخیره نشده‌اند و با خروج از دست می‌روند.',
+                style: _t(SadafType.body, FontWeight.w500, SadafColor.ink2),
+              ),
+              const SizedBox(height: SadafSpace.s4),
+              SadafButton(
+                label: 'دور ریختن تغییرات',
+                kind: SadafButtonKind.danger,
+                onTap: () => Navigator.of(sheetContext).pop(true),
+              ),
+              const SizedBox(height: SadafSpace.s2),
+              SadafButton(
+                label: 'ماندن و ادامه ویرایش',
+                kind: SadafButtonKind.secondary,
+                onTap: () => Navigator.of(sheetContext).pop(false),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    _asking = false;
+    if (discard == true && mounted) {
+      setState(() => _confirmed = true);
+      // Let PopScope rebuild with canPop=true before popping.
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !widget.dirty || widget.allowPop || _confirmed,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) _ask();
+    },
+    child: widget.child,
+  );
+}
+
 enum SadafSuccessKind { check, chain, coin }
 
 /// Success moment (MOTION.md #10): the stroke draws in 380ms —
@@ -1290,17 +1379,7 @@ class SadafPinDots extends StatelessWidget {
         ],
       ),
     );
-    if (error && !MediaQuery.disableAnimationsOf(context)) {
-      dots = TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 380),
-        builder: (_, t, child) => Transform.translate(
-          offset: Offset(math.sin(t * math.pi * 4) * 10 * (1 - t), 0),
-          child: child,
-        ),
-        child: dots,
-      );
-    }
+    dots = SadafShake(trigger: error, child: dots);
     // Screen readers hear how many digits are in, never which ones.
     return Semantics(
       liveRegion: true,
@@ -1347,38 +1426,40 @@ class SadafTotp extends StatelessWidget {
         ? '${code.substring(0, 3)} ${code.substring(3)}'
         : code;
     final urgent = secondsLeft < 6;
-    return Semantics(
-      button: onCopy != null,
-      label: 'کد یک‌بارمصرف، $secondsLeft ثانیه مانده',
-      child: GestureDetector(
-        onTap: onCopy,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: SadafSize.ring,
-              height: SadafSize.ring,
-              child: CircularProgressIndicator(
-                value: period == 0 ? 0 : secondsLeft / period,
-                strokeWidth: 4,
-                color: urgent ? SadafColor.neg : SadafColor.accent,
-                backgroundColor: SadafColor.track,
-              ),
+    // Audit R-096 L-13/L-14: focusable copy target; the code
+    // itself stays in the single semantics label, digit by digit
+    // in Persian so a screen reader reads it as a code.
+    const fa = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+    final spoken = code
+        .split('')
+        .map((c) => int.tryParse(c) == null ? c : fa[int.parse(c)])
+        .join(' ');
+    return SadafTapTarget(
+      onTap: onCopy,
+      semanticLabel:
+          'کد یک‌بارمصرف $spoken، $secondsLeft ثانیه مانده، کپی کردن',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: SadafSize.ring,
+            height: SadafSize.ring,
+            child: CircularProgressIndicator(
+              value: period == 0 ? 0 : secondsLeft / period,
+              strokeWidth: 4,
+              color: urgent ? SadafColor.neg : SadafColor.accent,
+              backgroundColor: SadafColor.track,
             ),
-            const SizedBox(width: SadafSpace.s3),
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: Text(
-                grouped,
-                style: _t(
-                  SadafType.num,
-                  FontWeight.w800,
-                  SadafColor.accentText,
-                ),
-              ),
+          ),
+          const SizedBox(width: SadafSpace.s3),
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text(
+              grouped,
+              style: _t(SadafType.num, FontWeight.w800, SadafColor.accentText),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

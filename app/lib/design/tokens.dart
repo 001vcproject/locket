@@ -12,23 +12,23 @@ abstract final class SadafColor {
   static const amb4 = Color(0xFFC4ADFF);
   static const ink = Color(0xFF10152A);
   static const ink2 = Color(0xFF333A52);
-  static const ink3 = Color(0xFF5F6879); // audit L1: tertiary, AA on bg
+  static const ink3 = Color(0xFF4C5568); // R-096 L-25: AA on worst halo
   static const accent = Color(0xFF2148C9);
   static const accentText = Color(0xFF15308F);
   static const accentSoft = Color(0x1C2148C9);
-  static const pos = Color(0xFF0A6B47);
-  static const posSoft = Color(0x1F0A6B47);
+  static const pos = Color(0xFF075C3C); // R-096 L-25
+  static const posSoft = Color(0x1F075C3C);
   static const neg = Color(0xFFA8261D);
   static const negSoft = Color(0x1AA8261D);
   static const warn = Color(0xFF7A4B00);
   static const warnSoft = Color(0x29BE7D00);
   static const on = Color(0xFFFFFFFF);
-  // Disabled text: #5F6879, 5.61:1 on white (WCAG AA).
-  static const disabled = Color(0xFF5F6879);
+  // Disabled text: same value as ink3 (R-096 L-25).
+  static const disabled = Color(0xFF4C5568);
   static const white = Color(0xFFFFFFFF);
   static const line = Color(0x1A3C4664);
   static const field = Color(0xB8FFFFFF);
-  static const fieldLine = Color(0x381E2A5A);
+  static const fieldLine = Color(0x991E2A5A); // R-096 L-25: >=3:1 border
   static const track = Color(0x241E2A5A);
   static const skel = Color(0x141E2A5A);
   static const scrim = Color(0x570B1024);

@@ -68,7 +68,9 @@ void main() {
     expect(silentNotificationsSetting.value, isFalse);
     expect(autoSyncSetting.value, isFalse);
     expect(wifiOnlySetting.value, isTrue);
-    expect(offlineSimulationSetting.value, isTrue);
+    // L-20: offline simulation is hidden from user settings;
+    // a stored true is forced back to false on load.
+    expect(offlineSimulationSetting.value, isFalse);
     expect(clipboardClearSetting.value, '۶۰ ثانیه');
     SettingsPersistence.detach();
     await db.close();

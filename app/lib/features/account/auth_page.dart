@@ -18,11 +18,17 @@ import 'sync_key_service.dart';
 import 'sync_status_section.dart';
 
 /// Account page (steps 8.2-8.3, R-018, R-039, R-040): invite-only
-/// registration with email verification, sign-in, password reset,
-/// sign-out, and device-side sync encryption setup. On first
-/// sign-in the data key is created and the one-time recovery key
-/// is shown exactly once; on a new device the account password
-/// (or, after a password reset, the recovery key) unlocks it.
+/// registration, sign-in, sign-out, and device-side sync
+/// encryption setup. On first sign-in the data key is created
+/// and the one-time recovery key is shown exactly once; on a new
+/// device the account password (or, after a password change,
+/// the recovery key) unlocks it.
+///
+/// L-19: no custom SMTP is configured, so account email
+/// (confirmation / password reset) does not reach users. This
+/// page therefore offers no email button and promises none;
+/// the recovery tab explains honestly what the recovery key
+/// can and cannot do until SMTP exists.
 /// Daily use needs no extra prompt: the key is cached inside the
 /// PIN-protected local database.
 class AuthPage extends StatefulWidget {
@@ -87,7 +93,6 @@ class _AuthPageState extends State<AuthPage> {
   bool _loading = true;
   bool _busy = false;
   bool _showPassword = false;
-  bool _needsConfirmation = false;
   String? _message;
   bool _messageIsError = false;
   String? _role;
@@ -226,7 +231,8 @@ class _AuthPageState extends State<AuthPage> {
     AuthFailure.inviteRequired =>
       'برای ساختن حساب کد دعوت لازم است؛ ایمیل یا کد دعوت درست نیست.',
     AuthFailure.emailNotConfirmed =>
-      'ایمیل هنوز تأیید نشده است؛ پیوند تأیید را از صندوق ایمیل باز کنید.',
+      'ایمیل این حساب هنوز تأیید نشده است و فرستادن ایمیل تأیید '
+          'در حال حاضر در دسترس نیست؛ با ادمین هماهنگ کنید.',
     AuthFailure.invalidCredentials => 'ایمیل یا رمز عبور درست نیست.',
     AuthFailure.weakPassword =>
       'رمز عبور ضعیف است؛ دست‌کم ۱۰ نویسه با ترکیب حرف و عدد بگذارید.',
@@ -247,7 +253,7 @@ class _AuthPageState extends State<AuthPage> {
   String _cryptoFailureText(SyncCryptoFailure failure) => switch (failure) {
     SyncCryptoFailure.wrongSecret =>
       'این رمز یا کلید بازیابی، داده‌های همگام‌شده را باز نمی‌کند. '
-          'اگر رمز حسابتان را با ایمیل عوض کرده‌اید، با کلید بازیابی بازش کنید.',
+          'اگر رمز حسابتان عوض شده است، با کلید بازیابی بازش کنید.',
     SyncCryptoFailure.invalidRecoveryKey =>
       'کلید بازیابی درست وارد نشده است؛ نویسه‌ها را دوباره بررسی کنید.',
     SyncCryptoFailure.corrupted =>
@@ -310,11 +316,12 @@ class _AuthPageState extends State<AuthPage> {
             await _loadKeyStatus(registered);
           } else {
             setState(() {
-              _needsConfirmation = true;
               _mode = _Mode.signIn;
+              // L-19: do not claim a confirmation email was
+              // sent; none can reach the user yet.
               _message =
-                  'حساب ساخته شد؛ پیوند تأیید به ایمیل‌تان فرستاده شد. '
-                  'بعد از تأیید، اینجا وارد شوید.';
+                  'حساب ساخته شد، اما ورود خودکار انجام نشد. با '
+                  'رمزتان وارد شوید؛ اگر نشد، با ادمین هماهنگ کنید.';
               _messageIsError = false;
             });
           }
@@ -343,39 +350,39 @@ class _AuthPageState extends State<AuthPage> {
           });
           await _loadKeyStatus(session);
         case _Mode.reset:
-          await _service.requestPasswordReset(email);
+          // L-19: unreachable from the UI (the recovery tab has
+          // no send button); kept honest if ever wired again --
+          // no email is sent or promised.
           if (!mounted) return;
           setState(() {
             _mode = _Mode.signIn;
-            _message =
-                'اگر حسابی با این ایمیل باشد، پیوند بازیابی رمز فرستاده شد.';
-            _messageIsError = false;
+            _message = 'بازیابی رمز با ایمیل در حال حاضر در دسترس نیست.';
+            _messageIsError = true;
           });
       }
     } on AuthException catch (e) {
-      if (e.failure == AuthFailure.emailNotConfirmed) {
-        setState(() => _needsConfirmation = true);
+      // L-03 compatibility: an account registered before the
+      // UTF-8 transport fix with a non-ASCII password may have
+      // a corrupted password on the server, so the correct
+      // password now fails. Point at the honest recovery path
+      // instead of a bare "wrong password".
+      if (e.failure == AuthFailure.invalidCredentials &&
+          _mode == _Mode.signIn &&
+          _password.text.codeUnits.any((c) => c > 127)) {
+        _setMessage(
+          'ایمیل یا رمز عبور درست نیست. اگر این حساب پیش‌تر با '
+          'رمز غیرانگلیسی ساخته شده باشد، ممکن است رمز روی سرور '
+          'خراب ذخیره شده باشد؛ از دستگاهی که هنوز وارد حساب '
+          'است رمز را عوض کنید، یا بخش «بازیابی رمز» را ببینید.',
+          error: true,
+        );
+      } else {
+        _setMessage(_failureText(e.failure), error: true);
       }
-      _setMessage(_failureText(e.failure), error: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _resendConfirmation() async {
-    final email = _email.text.trim();
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
-      _setMessage('ایمیل درست وارد کنید.', error: true);
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      await _service.resendConfirmation(email);
-      _setMessage(
-        'ایمیل تأیید دوباره فرستاده شد؛ صندوق ورودی و هرزنامه را ببینید.',
-      );
-    } on AuthException catch (e) {
-      _setMessage(_failureText(e.failure), error: true);
+    } catch (_) {
+      // L-03: never surface a raw exception (it can embed the
+      // password); a plain Persian message instead.
+      _setMessage('انجام نشد؛ دوباره تلاش کنید.', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -438,6 +445,8 @@ class _AuthPageState extends State<AuthPage> {
       _setMessage(_cryptoFailureText(e.failure), error: true);
     } on AuthException catch (e) {
       _setMessage(_failureText(e.failure), error: true);
+    } catch (_) {
+      _setMessage('انجام نشد؛ دوباره تلاش کنید.', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -471,6 +480,8 @@ class _AuthPageState extends State<AuthPage> {
       _setMessage(_cryptoFailureText(e.failure), error: true);
     } on AuthException catch (e) {
       _setMessage(_failureText(e.failure), error: true);
+    } catch (_) {
+      _setMessage('انجام نشد؛ دوباره تلاش کنید.', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -513,6 +524,8 @@ class _AuthPageState extends State<AuthPage> {
       say(_cryptoFailureText(e.failure), error: true);
     } on AuthException catch (e) {
       say(_failureText(e.failure), error: true);
+    } catch (_) {
+      say('انجام نشد؛ دوباره تلاش کنید.', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -837,7 +850,11 @@ class _AuthPageState extends State<AuthPage> {
     setState(() => _busy = true);
     try {
       final engine = SyncEngine(db: database, auth: _service, keys: _keys);
-      await engine.resolveAccountSwitch(merge: merge);
+      try {
+        await engine.resolveAccountSwitch(merge: merge);
+      } finally {
+        engine.stop();
+      }
       if (syncStatus.value.phase == SyncPhase.accountSwitchBlocked) {
         _setMessage('انجام نشد؛ دوباره تلاش کنید.', error: true);
         return;
@@ -1043,6 +1060,8 @@ class _AuthPageState extends State<AuthPage> {
       _setMessage('کد دعوت ساخته شد؛ آن را به صاحب ایمیل بدهید.');
     } on AuthException catch (e) {
       _setMessage(_failureText(e.failure), error: true);
+    } catch (_) {
+      _setMessage('انجام نشد؛ دوباره تلاش کنید.', error: true);
     } finally {
       if (mounted) setState(() => _inviteBusy = false);
     }
@@ -1091,7 +1110,7 @@ class _AuthPageState extends State<AuthPage> {
         return [
           Text(
             'داده‌های همگام‌شده روی این دستگاه هنوز قفل‌اند. با رمز '
-            'عبور حساب بازشان کنید؛ اگر رمز را با ایمیل عوض کرده‌اید، '
+            'عبور حساب بازشان کنید؛ اگر رمز حسابتان عوض شده است، '
             'کلید بازیابی و رمز فعلی را وارد کنید.',
             style: _body(),
           ),
@@ -1111,7 +1130,7 @@ class _AuthPageState extends State<AuthPage> {
           ),
           const SizedBox(height: SadafSpace.s2),
           Text(
-            'اگر رمز را با ایمیل عوض کرده‌اید، رمز فعلی بالا و '
+            'اگر رمز حسابتان عوض شده است، رمز فعلی بالا و '
             'کلید بازیابی را اینجا وارد کنید.',
             style: SadafType.style(
               SadafType.sm,
@@ -1268,22 +1287,35 @@ class _AuthPageState extends State<AuthPage> {
             'اولین حساب، ادمین اصلی لاکت می‌شود و کد دعوت '
                 'نمی‌خواهد. حساب‌های بعدی فقط با کد دعوتی که '
                 'ادمین می‌سازد ساخته می‌شوند.',
-          _Mode.reset => 'پیوند بازیابی رمز به ایمیل‌تان فرستاده می‌شود.',
+          // L-19: no email can be sent yet, so this tab
+          // explains the real recovery paths instead of
+          // promising a reset link that would never arrive.
+          _Mode.reset =>
+            'بازیابی رمز با ایمیل در حال حاضر در دسترس نیست و '
+                'ایمیلی فرستاده نمی‌شود. اگر روی دستگاهی هنوز وارد '
+                'حسابتان هستید، همان‌جا از بخش حساب رمز را عوض '
+                'کنید. کلید بازیابی‌ای که هنگام راه‌اندازی '
+                'رمزنگاری گرفتید، بعد از ورود با رمز فعلی '
+                'داده‌های همگام‌شده را باز می‌کند؛ اما به‌تنهایی '
+                'جای رمز فراموش‌شده را نمی‌گیرد و با آن نمی‌شود '
+                'وارد حساب شد، پس آن را امن نگه دارید.',
         }, style: _body()),
         if (_messageBanner() case final banner?) ...[
           const SizedBox(height: SadafSpace.s4),
           banner,
         ],
-        const SizedBox(height: SadafSpace.s5),
-        SadafField(
-          label: 'ایمیل',
-          controller: _email,
-          ltr: true,
-          autofocus: MediaQuery.sizeOf(context).width >= 600,
-          textInputAction: TextInputAction.next,
-          keyboardType: TextInputType.emailAddress,
-          autofillHints: const [AutofillHints.email],
-        ),
+        if (_mode != _Mode.reset) ...[
+          const SizedBox(height: SadafSpace.s5),
+          SadafField(
+            label: 'ایمیل',
+            controller: _email,
+            ltr: true,
+            autofocus: MediaQuery.sizeOf(context).width >= 600,
+            textInputAction: TextInputAction.next,
+            keyboardType: TextInputType.emailAddress,
+            autofillHints: const [AutofillHints.email],
+          ),
+        ],
         if (_mode != _Mode.reset) ...[
           const SizedBox(height: SadafSpace.s4),
           SadafField(
@@ -1348,19 +1380,16 @@ class _AuthPageState extends State<AuthPage> {
           label: switch (_mode) {
             _Mode.signIn => 'ورود',
             _Mode.register => 'ساختن حساب',
-            _Mode.reset => 'فرستادن پیوند بازیابی',
+            _Mode.reset => 'رفتن به ورود',
           },
           loading: _busy,
-          onTap: _busy || !_service.isConfigured ? null : _submit,
+          onTap: _mode == _Mode.reset
+              ? () => setState(() {
+                  _mode = _Mode.signIn;
+                  _message = null;
+                })
+              : (_busy || !_service.isConfigured ? null : _submit),
         ),
-        if (_mode != _Mode.signIn || _needsConfirmation) ...[
-          const SizedBox(height: SadafSpace.s3),
-          SadafButton(
-            label: 'فرستادن دوباره ایمیل تأیید',
-            kind: SadafButtonKind.text,
-            onTap: _busy ? null : _resendConfirmation,
-          ),
-        ],
       ],
     );
   }

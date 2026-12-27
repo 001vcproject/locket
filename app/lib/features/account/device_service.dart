@@ -239,20 +239,39 @@ class DeviceService {
       session,
     );
     // Step 8.6: a failed read is not "no device row" -- treating
-    // it as missing could re-register over a revoked row or
-    // misreport revocation as a generic error forever.
+    // it as missing could re-register over a revoked row.
+    // L-21: it is also not proof of revocation. A 401/403 here
+    // can be a grant/policy/quota problem; only a row that
+    // actually reads back with revoked_at set proves this
+    // device was revoked. Anything else is a server error and
+    // the session (and cached sync key) must be preserved.
     if (response.statusCode != 200) {
-      throw AuthException(
-        response.statusCode == 401 || response.statusCode == 403
-            ? AuthFailure.deviceRevoked
-            : AuthFailure.unknown,
-      );
+      throw const AuthException(AuthFailure.unknown);
     }
     final decoded = jsonDecode(response.body);
     if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
       return _fromRow(session, decoded.first as Map, null);
     }
     return null;
+  }
+
+  /// L-21 confirmation read: true only when this session's own
+  /// device row exists and its revoked_at is set. The devices
+  /// select policy lets the owner read their rows regardless of
+  /// revocation, so this works for a genuinely revoked device.
+  /// Any failure to confirm (offline, grant/policy error, no
+  /// session claim, missing row) returns false: callers then
+  /// treat the original 401/403 as a server error and keep the
+  /// session instead of signing the owner out on a guess.
+  Future<bool> isCurrentRevoked(AuthSession session) async {
+    final sessionId = session.sessionId;
+    if (sessionId == null) return false;
+    try {
+      final row = await _fetchOwn(session, sessionId);
+      return row?.isRevoked ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// All devices on the account, most recently seen first.

@@ -257,15 +257,20 @@ class SadafPageTransitions extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (sadafReduceMotion(context)) return child;
+    // Audit R-096 L-11: reduced motion must not return the bare
+    // transparent-scaffold child -- for the whole route duration
+    // the page underneath showed through. Same tree shape, but
+    // t pinned at 1 so the opaque ambient sheet covers at once
+    // (a cut, no slide) and page state survives a toggle.
+    final reduce = sadafReduceMotion(context);
     return SadafCurvedBuilder(
       parent: animation,
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
       extra: secondaryAnimation,
       builder: (context, curvedValue, child) {
-        final t = curvedValue.clamp(0.0, 1.0);
-        final covered = secondaryAnimation.value.clamp(0.0, 1.0);
+        final t = reduce ? 1.0 : curvedValue.clamp(0.0, 1.0);
+        final covered = reduce ? 0.0 : secondaryAnimation.value.clamp(0.0, 1.0);
         final width = MediaQuery.sizeOf(context).width;
         return Transform.translate(
           offset: Offset(-width * (1 - t), 0),
@@ -353,7 +358,15 @@ class SadafAddMorphRoute<T> extends PageRouteBuilder<T> {
         transitionDuration: const Duration(milliseconds: 460),
         reverseTransitionDuration: const Duration(milliseconds: 380),
         transitionsBuilder: (context, animation, _, child) {
-          if (sadafReduceMotion(context)) return child;
+          // Audit R-096 L-11: opaque ambient cover at once under
+          // reduced motion; bare child ghosted the page below
+          // for the full 460ms route duration.
+          if (sadafReduceMotion(context)) {
+            return SadafAmbient(
+              key: const ValueKey('sadaf-route-backdrop'),
+              child: child,
+            );
+          }
           final size = MediaQuery.sizeOf(context);
           final full = Offset.zero & size;
           final source =

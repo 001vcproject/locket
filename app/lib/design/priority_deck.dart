@@ -204,125 +204,125 @@ class _DeckCard extends StatelessWidget {
       SadafTone.neg => (SadafColor.negSoft, SadafColor.neg),
       SadafTone.warn => (SadafColor.warnSoft, SadafColor.warn),
     };
-    return Semantics(
-      button: true,
-      label: '${item.title}، ${item.subtitle}',
-      child: GestureDetector(
-        onTap: item.onAction,
-        child: Container(
-          height: SadafSize.deck - 18,
-          padding: const EdgeInsets.fromLTRB(
-            SadafSpace.s4,
-            SadafSpace.s3,
-            SadafSpace.s4,
-            SadafSpace.s3,
-          ),
-          decoration: BoxDecoration(
-            color: SadafColor.surface.withValues(alpha: 1),
-            borderRadius: BorderRadius.circular(SadafRadius.lg),
-            border: Border.all(color: SadafColor.edge),
-            boxShadow: const [SadafShadow.surface],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: SadafSize.icoBox,
-                    height: SadafSize.icoBox,
-                    decoration: BoxDecoration(
-                      color: bg,
-                      borderRadius: BorderRadius.circular(SadafRadius.md),
-                    ),
-                    child: Icon(item.icon, size: SadafSize.icon, color: fg),
+    return SadafTapTarget(
+      semanticLabel: '${item.title}، ${item.subtitle}',
+      radius: SadafRadius.lg,
+      // Counter/action pressables inside stay reachable.
+      excludeChildSemantics: false,
+      onTap: item.onAction,
+      child: Container(
+        height: SadafSize.deck - 18,
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s4,
+          SadafSpace.s3,
+          SadafSpace.s4,
+          SadafSpace.s3,
+        ),
+        decoration: BoxDecoration(
+          color: SadafColor.surface.withValues(alpha: 1),
+          borderRadius: BorderRadius.circular(SadafRadius.lg),
+          border: Border.all(color: SadafColor.edge),
+          boxShadow: const [SadafShadow.surface],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: SadafSize.icoBox,
+                  height: SadafSize.icoBox,
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: BorderRadius.circular(SadafRadius.md),
                   ),
-                  const SizedBox(width: SadafSpace.s3),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: SadafType.style(
-                            SadafType.body,
-                            FontWeight.w700,
-                            color: SadafColor.ink,
-                          ),
-                        ),
-                        Text(
-                          item.subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: SadafType.style(
-                            SadafType.sm,
-                            FontWeight.w400,
-                            color: SadafColor.ink2,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const Spacer(),
-              Row(
-                children: [
-                  if (counter != null)
-                    Expanded(
-                      child: SadafPressable(
-                        onTap: onCounterTap,
-                        semanticLabel: 'مورد بعدی',
-                        child: Container(
-                          constraints: const BoxConstraints(
-                            minHeight: 44, // +focus padding = 48 target
-                          ),
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Text(
-                            counter!,
-                            style: SadafType.style(
-                              SadafType.cap,
-                              FontWeight.w500,
-                              color: SadafColor.ink2,
-                            ),
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    const Spacer(),
-                  SadafPressable(
-                    onTap: item.onAction,
-                    semanticLabel: item.actionLabel,
-                    child: Container(
-                      constraints: const BoxConstraints(
-                        minHeight: 44, // +focus padding = 48 target
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: SadafSpace.s5,
-                      ),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: SadafColor.accent,
-                        borderRadius: BorderRadius.circular(SadafRadius.pill),
-                      ),
-                      child: Text(
-                        item.actionLabel,
+                  child: Icon(item.icon, size: SadafSize.icon, color: fg),
+                ),
+                const SizedBox(width: SadafSpace.s3),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: SadafType.style(
                           SadafType.body,
                           FontWeight.w700,
-                          color: SadafColor.on,
+                          color: SadafColor.ink,
+                        ),
+                      ),
+                      Text(
+                        item.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: SadafType.style(
+                          SadafType.sm,
+                          FontWeight.w400,
+                          color: SadafColor.ink2,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const Spacer(),
+            Row(
+              children: [
+                if (counter != null)
+                  Expanded(
+                    child: SadafPressable(
+                      onTap: onCounterTap,
+                      semanticLabel: 'مورد بعدی',
+                      child: Container(
+                        constraints: const BoxConstraints(
+                          minHeight: 44, // +focus padding = 48 target
+                        ),
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          counter!,
+                          style: SadafType.style(
+                            SadafType.cap,
+                            FontWeight.w500,
+                            color: SadafColor.ink2,
+                          ),
                         ),
                       ),
                     ),
+                  )
+                else
+                  const Spacer(),
+                SadafPressable(
+                  onTap: item.onAction,
+                  semanticLabel: item.actionLabel,
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minHeight: 44, // +focus padding = 48 target
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: SadafSpace.s5,
+                    ),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: SadafColor.accent,
+                      borderRadius: BorderRadius.circular(SadafRadius.pill),
+                    ),
+                    child: Text(
+                      item.actionLabel,
+                      style: SadafType.style(
+                        SadafType.body,
+                        FontWeight.w700,
+                        color: SadafColor.on,
+                      ),
+                    ),
                   ),
-                ],
-              ),
-            ],
-          ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

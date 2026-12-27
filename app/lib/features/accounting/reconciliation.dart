@@ -55,6 +55,7 @@ class ChainTx {
     this.balanceRial,
     this.inTextAt,
     required this.arrivalAt,
+    this.isAdjustment = false,
   });
 
   final String id;
@@ -63,6 +64,14 @@ class ChainTx {
   final int? balanceRial;
   final DateTime? inTextAt;
   final DateTime arrivalAt;
+
+  /// System adjustment (R-041): its balance is the running
+  /// balance BEFORE the discrepant transaction it precedes, at
+  /// that transaction's own timestamps. It closes the chain but
+  /// must never be picked as the latest stated balance
+  /// (audit L-29: row order decided, and after sync the account
+  /// could show the pre-transaction balance).
+  final bool isAdjustment;
 
   int get fee => feeRial ?? 0;
 
@@ -174,7 +183,7 @@ class ReconciliationEngine {
     int? certainBalance;
     ChainTx? latestBalanceTx;
     for (final tx in transactions) {
-      if (tx.balanceRial == null) continue;
+      if (tx.balanceRial == null || tx.isAdjustment) continue;
       if (latestBalanceTx == null ||
           tx.arrivalAt.isAfter(latestBalanceTx.arrivalAt) ||
           (tx.arrivalAt.isAtSameMomentAs(latestBalanceTx.arrivalAt) &&
@@ -188,6 +197,7 @@ class ReconciliationEngine {
       certainBalance = latestBalanceTx.balanceRial;
       for (final tx in transactions) {
         if (tx.balanceRial == null &&
+            !tx.isAdjustment &&
             tx.arrivalAt.isAfter(latestBalanceTx.arrivalAt)) {
           certainBalance = certainBalance! + tx.signedRial - tx.fee;
         }
@@ -340,6 +350,7 @@ class ReconciliationService {
           balanceRial: row.balanceRial,
           inTextAt: row.inTextAt,
           arrivalAt: row.occurredAt,
+          isAdjustment: row.source == 'adjustment',
         ),
     ]);
     final now = DateTime.now().toUtc();
@@ -403,18 +414,26 @@ class ReconciliationService {
         }
       }
       if (result.certainBalanceRial != null) {
-        final last = result.ordered
-            .where((tx) => tx.balanceRial != null)
-            .reduce((a, b) => b.arrivalAt.isAfter(a.arrivalAt) ? b : a);
-        await (_db.update(
-          _db.bankAccounts,
-        )..where((t) => t.id.equals(accountId))).write(
-          BankAccountsCompanion(
-            balanceRial: Value(result.certainBalanceRial),
-            lastBalanceAt: Value(last.arrivalAt),
-            updatedAt: Value(now),
-          ),
-        );
+        // Audit L-29: the adjustment shares the discrepant
+        // transaction's timestamps; never let it stamp
+        // lastBalanceAt (or win a tie) over the real movement.
+        final stated = result.ordered
+            .where((tx) => tx.balanceRial != null && !tx.isAdjustment)
+            .toList();
+        if (stated.isNotEmpty) {
+          final last = stated.reduce(
+            (a, b) => b.arrivalAt.isAfter(a.arrivalAt) ? b : a,
+          );
+          await (_db.update(
+            _db.bankAccounts,
+          )..where((t) => t.id.equals(accountId))).write(
+            BankAccountsCompanion(
+              balanceRial: Value(result.certainBalanceRial),
+              lastBalanceAt: Value(last.arrivalAt),
+              updatedAt: Value(now),
+            ),
+          );
+        }
       }
     });
     return result;

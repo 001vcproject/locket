@@ -120,6 +120,28 @@ List<RawSms> assembleMultipart(List<SmsSegment> segments) {
   return result;
 }
 
+Future<String> _sha256Hex(String input) async {
+  final hash = await Sha256().hash(utf8.encode(input));
+  return hash.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+}
+
+/// Tehran calendar day of [instant], `yyyy-mm-dd`.
+String _tehranDay(DateTime instant) {
+  final local = instant.toUtc().add(tehranOffset);
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)}';
+}
+
+/// True when [sms] parses as a transaction carrying neither an
+/// in-text stamp nor a balance: nothing inside the body tells two
+/// identical movements apart (audit L-24).
+bool _isUnstampedBalanceless(RawSms sms) {
+  final parsed = parseBankSms(sms.body, sender: sms.sender);
+  return parsed.kind == SmsKind.transaction &&
+      parsed.occurredAt == null &&
+      parsed.balanceRial == null;
+}
+
 /// Stable one-way fingerprint for dedupe (R-043): sender + body.
 /// Arrival time is deliberately excluded (step 5.4): live capture
 /// stamps the SMS service-center time while the inbox import reads
@@ -127,10 +149,30 @@ List<RawSms> assembleMultipart(List<SmsSegment> segments) {
 /// bank bodies carry amount, balance and an in-text stamp, so an
 /// identical body from the same sender is the same transaction.
 /// The body itself is never stored.
-Future<String> smsFingerprint(RawSms sms) async {
-  final hash = await Sha256().hash(utf8.encode('${sms.sender}|${sms.body}'));
-  return hash.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+///
+/// Audit L-24 exception: a transaction body with NO in-text stamp
+/// and NO balance (some templates) would make two identical
+/// movements on different days collide forever, so only for those
+/// the Tehran received day joins the hash input. Stamped or
+/// balance-carrying bodies keep the exact pre-existing
+/// fingerprint, so stored fingerprints stay valid. Same-day
+/// redelivery (live + import/catch-up) still dedupes; the known
+/// residue is a redelivery whose two arrival stamps straddle
+/// Tehran midnight, which would record twice -- accepted over
+/// silently dropping every repeat movement.
+Future<String> smsFingerprint(RawSms sms) {
+  if (_isUnstampedBalanceless(sms)) {
+    return _sha256Hex(
+      '${sms.sender}|${sms.body}|${_tehranDay(sms.receivedAt)}',
+    );
+  }
+  return _sha256Hex('${sms.sender}|${sms.body}');
 }
+
+/// Pre-L-24 fingerprint (sender + body only), for recognising an
+/// unstamped/balanceless item stored before the day was added.
+Future<String> _legacySmsFingerprint(RawSms sms) =>
+    _sha256Hex('${sms.sender}|${sms.body}');
 
 /// AES-256-GCM envelope for one background-inbox entry. The native
 /// receiver implements the same format with a Keystore key; this
@@ -298,9 +340,45 @@ class SmsInboxProcessor {
 
   final LocketDatabase _db;
 
+  /// Global async lock (audit L-04): drain, catch-up and import
+  /// can overlap (unlock drain + catch-up, owner-triggered import
+  /// during a drain); serializing every process() run removes the
+  /// check-then-insert race on fingerprints. Static because the
+  /// callers construct separate processor instances for one DB.
+  /// When idle the run starts immediately (no extra microtask
+  /// hop, which would wedge fake-async widget tests); only a
+  /// concurrent caller chains behind the active run. The chain
+  /// itself never fails: one bad drain must not wedge later ones,
+  /// while each caller still sees its own error.
+  static Future<void>? _active;
+
   Future<SmsDrainResult> process(
     List<RawSms> messages, {
     bool reconcile = true,
+  }) {
+    final active = _active;
+    final Future<SmsDrainResult> run;
+    if (active == null) {
+      run = _processLocked(messages, reconcile: reconcile);
+    } else {
+      run = active.then((_) => _processLocked(messages, reconcile: reconcile));
+    }
+    late final Future<void> chained;
+    chained = run.then<void>(
+      (_) {
+        if (identical(_active, chained)) _active = null;
+      },
+      onError: (_) {
+        if (identical(_active, chained)) _active = null;
+      },
+    );
+    _active = chained;
+    return run;
+  }
+
+  Future<SmsDrainResult> _processLocked(
+    List<RawSms> messages, {
+    required bool reconcile,
   }) async {
     final senders = SenderApprovalService(_db);
     var pending = 0;
@@ -312,153 +390,20 @@ class SmsInboxProcessor {
     var newPendingSenders = 0;
     var autoApprovedAny = false;
     for (final sms in messages) {
-      final fingerprint = await smsFingerprint(sms);
-      final existing = await (_db.select(
-        _db.smsInboxItems,
-      )..where((t) => t.fingerprint.equals(fingerprint))).getSingleOrNull();
-      if (existing != null) {
-        duplicates++;
-        // R-084: re-scanning with a smarter parser identifies
-        // previously unknown-bank messages; merge/relabel them
-        // instead of leaving a duplicate unknown account.
-        // R-094: a re-scan (import/catch-up) also re-reads the raw
-        // evidence for a still-pending sender, so an existing
-        // pending same-bank sender resolves here with full
-        // confidence checks and its held items convert once.
-        final senderRow = await (_db.select(
-          _db.smsSenders,
-        )..where((t) => t.senderId.equals(sms.sender))).getSingleOrNull();
-        final senderPending =
-            senderRow != null &&
-            senderStatusOf(senderRow.status) == SenderStatus.pending;
-        if (existing.bank == BankId.unknown.name || senderPending) {
-          final reparsed = parseBankSms(sms.body, sender: sms.sender);
-          if (existing.bank == BankId.unknown.name &&
-              reparsed.bank != BankId.unknown) {
-            await senders.relabelIdentified(
-              existing,
-              bank: reparsed.bank,
-              tail: reparsed.accountTail,
-            );
-          }
-          if (senderPending) {
-            final identification = identifyBankConfidently(
-              sender: sms.sender,
-              body: sms.body,
-            );
-            final auto = await senders.maybeAutoApprovePending(
-              senderId: sms.sender,
-              bank: reparsed.bank,
-              confidentBank:
-                  identification.confident &&
-                  identification.bank == reparsed.bank,
-              bankLikeTransaction: _isBankLikeTransaction(reparsed),
-            );
-            recorded += auto.converted;
-            if (auto.autoApproved) autoApprovedAny = true;
-          }
-        }
-        continue;
-      }
-      final parsed = parseBankSms(sms.body, sender: sms.sender);
-      final registered = await (_db.select(
-        _db.smsSenders,
-      )..where((t) => t.senderId.equals(sms.sender))).getSingleOrNull();
-      // Live capture sees every SMS, not just bank ones (phase-5
-      // audit): a personal/advertising message from an
-      // unregistered sender must not register a pending sender or
-      // store anything, exactly like the 3-month import filter.
-      // An OTP hint is the one exception: merchant + amount are
-      // kept for enrichment (R-030) without registering the
-      // gateway sender for approval.
-      if (registered == null &&
-          parsed.bank == BankId.unknown &&
-          !parsed.isBankLike &&
-          parsed.kind != SmsKind.transaction &&
-          parsed.kind != SmsKind.otp) {
-        ignored++;
-        continue;
-      }
-      final SenderStatus? senderStatus;
-      if (registered == null && parsed.kind == SmsKind.otp) {
-        senderStatus = null;
-      } else {
-        // R-094: auto-approval evidence comes from this message
-        // itself: confident bank identification plus a bank-like
-        // transaction shape. Anything weaker queues for the owner.
-        final identification = identifyBankConfidently(
-          sender: sms.sender,
-          body: sms.body,
-        );
-        final seen = await senders.noteSeen(
-          senderId: sms.sender,
-          bankGuess: parsed.bank,
-          seenAt: sms.receivedAt,
-          confidentBank:
-              identification.confident && identification.bank == parsed.bank,
-          bankLikeTransaction: _isBankLikeTransaction(parsed),
-        );
-        senderStatus = seen.status;
-        recorded += seen.autoConverted;
-        if (seen.status == SenderStatus.approved &&
-            (registered == null ||
-                senderStatusOf(registered.status) == SenderStatus.pending)) {
-          autoApprovedAny = true;
-        }
-        if (seen.isNew && seen.status == SenderStatus.pending) {
-          newPendingSenders++;
-        }
-      }
-      final now = DateTime.now().toUtc();
-      final id = 'sms:$fingerprint';
-      await _db
-          .into(_db.smsInboxItems)
-          .insert(
-            SmsInboxItemsCompanion.insert(
-              id: id,
-              createdAt: now,
-              updatedAt: now,
-              sender: sms.sender,
-              bank: parsed.bank.name,
-              kind: parsed.kind.name,
-              fingerprint: fingerprint,
-              receivedAt: sms.receivedAt.toUtc(),
-              status: 'pendingReview',
-              direction: Value(parsed.direction?.name),
-              amountRial: Value(parsed.amountRial),
-              balanceRial: Value(parsed.balanceRial),
-              feeRial: Value(parsed.feeRial),
-              accountTail: Value(parsed.accountTail),
-              typeHint: Value(parsed.typeHint.name),
-              merchant: Value(parsed.merchant),
-              description: Value(parsed.description),
-              issues: Value(parsed.issues.join('; ')),
-              inTextAt: Value(
-                resolveSmsStamp(parsed.occurredAt, sms.receivedAt),
-              ),
-              channel: Value(parsed.channel),
-            ),
-          );
-      if (parsed.kind == SmsKind.nonTransaction || parsed.kind == SmsKind.otp) {
-        await _setItemStatus(id, 'ignored');
-        ignored++;
-      } else if (senderStatus == SenderStatus.rejected) {
-        await _setItemStatus(id, 'rejected');
-        rejected++;
-      } else if (senderStatus == SenderStatus.approved &&
-          parsed.kind == SmsKind.transaction) {
-        final item = await (_db.select(
-          _db.smsInboxItems,
-        )..where((t) => t.id.equals(id))).getSingle();
-        if (await senders.recordTransaction(item)) {
-          recorded++;
-        } else {
-          pending++;
-        }
-      } else {
-        pending++;
-        if (parsed.kind == SmsKind.unparsed) unparsed++;
-      }
+      // Audit L-04: one message, one transaction -- sender
+      // registration/auto-approval, inbox insert, transaction
+      // recording and status land together or not at all, so a
+      // crash or DB close mid-message redelivers cleanly instead
+      // of leaving a fingerprint that dedupes the retry away.
+      final outcome = await _db.transaction(() => _processOne(sms, senders));
+      pending += outcome.pending;
+      ignored += outcome.ignored;
+      duplicates += outcome.duplicates;
+      recorded += outcome.recorded;
+      rejected += outcome.rejected;
+      unparsed += outcome.unparsed;
+      newPendingSenders += outcome.newPendingSenders;
+      autoApprovedAny = autoApprovedAny || outcome.autoApproved;
     }
     await senders.refreshBadge();
     if (autoApprovedAny) {
@@ -494,6 +439,225 @@ class SmsInboxProcessor {
       unparsed: unparsed,
       newPendingSenders: newPendingSenders,
     );
+  }
+
+  /// Processes one message; the caller wraps this in a DB
+  /// transaction (audit L-04). Returns this message's counts.
+  Future<
+    ({
+      int pending,
+      int ignored,
+      int duplicates,
+      int recorded,
+      int rejected,
+      int unparsed,
+      int newPendingSenders,
+      bool autoApproved,
+    })
+  >
+  _processOne(RawSms sms, SenderApprovalService senders) async {
+    var pending = 0;
+    var ignored = 0;
+    var duplicates = 0;
+    var recorded = 0;
+    var rejected = 0;
+    var unparsed = 0;
+    var newPendingSenders = 0;
+    var autoApprovedAny = false;
+    ({
+      int pending,
+      int ignored,
+      int duplicates,
+      int recorded,
+      int rejected,
+      int unparsed,
+      int newPendingSenders,
+      bool autoApproved,
+    })
+    counts() => (
+      pending: pending,
+      ignored: ignored,
+      duplicates: duplicates,
+      recorded: recorded,
+      rejected: rejected,
+      unparsed: unparsed,
+      newPendingSenders: newPendingSenders,
+      autoApproved: autoApprovedAny,
+    );
+    final fingerprint = await smsFingerprint(sms);
+    var existing = await (_db.select(
+      _db.smsInboxItems,
+    )..where((t) => t.fingerprint.equals(fingerprint))).getSingleOrNull();
+    if (existing == null && _isUnstampedBalanceless(sms)) {
+      // Audit L-24 migration: the same message stored before the
+      // day joined the fingerprint. Same Tehran day only, so a
+      // genuine identical movement tomorrow still records.
+      final legacy = await _legacySmsFingerprint(sms);
+      final legacyItem = await (_db.select(
+        _db.smsInboxItems,
+      )..where((t) => t.fingerprint.equals(legacy))).getSingleOrNull();
+      if (legacyItem != null &&
+          _tehranDay(legacyItem.receivedAt) == _tehranDay(sms.receivedAt)) {
+        existing = legacyItem;
+      }
+    }
+    if (existing != null) {
+      duplicates++;
+      // R-084: re-scanning with a smarter parser identifies
+      // previously unknown-bank messages; merge/relabel them
+      // instead of leaving a duplicate unknown account.
+      // R-094: a re-scan (import/catch-up) also re-reads the raw
+      // evidence for a still-pending sender, so an existing
+      // pending same-bank sender resolves here with full
+      // confidence checks and its held items convert once.
+      final senderRow = await (_db.select(
+        _db.smsSenders,
+      )..where((t) => t.senderId.equals(sms.sender))).getSingleOrNull();
+      final senderPending =
+          senderRow != null &&
+          senderStatusOf(senderRow.status) == SenderStatus.pending;
+      final senderApproved =
+          senderRow != null &&
+          senderStatusOf(senderRow.status) == SenderStatus.approved;
+      if (senderApproved &&
+          existing.status == 'pendingReview' &&
+          existing.kind == SmsKind.transaction.name) {
+        // Audit L-04 repair: an item left pendingReview by a
+        // crash between inbox insert and recording (pre-
+        // transaction data) converts now instead of being
+        // swallowed as a duplicate forever. recordTransaction
+        // is fingerprint-idempotent, so this cannot double-book.
+        if (await senders.recordTransaction(existing)) recorded++;
+      }
+      if (existing.bank == BankId.unknown.name || senderPending) {
+        final reparsed = parseBankSms(sms.body, sender: sms.sender);
+        if (existing.bank == BankId.unknown.name &&
+            reparsed.bank != BankId.unknown) {
+          await senders.relabelIdentified(
+            existing,
+            bank: reparsed.bank,
+            tail: reparsed.accountTail,
+          );
+        }
+        if (senderPending) {
+          final identification = identifyBankConfidently(
+            sender: sms.sender,
+            body: sms.body,
+          );
+          final auto = await senders.maybeAutoApprovePending(
+            senderId: sms.sender,
+            bank: reparsed.bank,
+            confidentBank:
+                identification.confident &&
+                identification.bank == reparsed.bank,
+            bankLikeTransaction: _isBankLikeTransaction(reparsed),
+            accountTail: reparsed.accountTail,
+          );
+          recorded += auto.converted;
+          if (auto.autoApproved) autoApprovedAny = true;
+        }
+      }
+      return counts();
+    }
+    final parsed = parseBankSms(sms.body, sender: sms.sender);
+    final registered = await (_db.select(
+      _db.smsSenders,
+    )..where((t) => t.senderId.equals(sms.sender))).getSingleOrNull();
+    // Live capture sees every SMS, not just bank ones (phase-5
+    // audit): a personal/advertising message from an
+    // unregistered sender must not register a pending sender or
+    // store anything, exactly like the 3-month import filter.
+    // An OTP hint is the one exception: merchant + amount are
+    // kept for enrichment (R-030) without registering the
+    // gateway sender for approval.
+    if (registered == null &&
+        parsed.bank == BankId.unknown &&
+        !parsed.isBankLike &&
+        parsed.kind != SmsKind.transaction &&
+        parsed.kind != SmsKind.otp) {
+      ignored++;
+      return counts();
+    }
+    final SenderStatus? senderStatus;
+    if (registered == null && parsed.kind == SmsKind.otp) {
+      senderStatus = null;
+    } else {
+      // R-094: auto-approval evidence comes from this message
+      // itself: confident bank identification plus a bank-like
+      // transaction shape. Anything weaker queues for the owner.
+      final identification = identifyBankConfidently(
+        sender: sms.sender,
+        body: sms.body,
+      );
+      final seen = await senders.noteSeen(
+        senderId: sms.sender,
+        bankGuess: parsed.bank,
+        seenAt: sms.receivedAt,
+        confidentBank:
+            identification.confident && identification.bank == parsed.bank,
+        bankLikeTransaction: _isBankLikeTransaction(parsed),
+        accountTail: parsed.accountTail,
+      );
+      senderStatus = seen.status;
+      recorded += seen.autoConverted;
+      if (seen.status == SenderStatus.approved &&
+          (registered == null ||
+              senderStatusOf(registered.status) == SenderStatus.pending)) {
+        autoApprovedAny = true;
+      }
+      if (seen.isNew && seen.status == SenderStatus.pending) {
+        newPendingSenders++;
+      }
+    }
+    final now = DateTime.now().toUtc();
+    final id = 'sms:$fingerprint';
+    await _db
+        .into(_db.smsInboxItems)
+        .insert(
+          SmsInboxItemsCompanion.insert(
+            id: id,
+            createdAt: now,
+            updatedAt: now,
+            sender: sms.sender,
+            bank: parsed.bank.name,
+            kind: parsed.kind.name,
+            fingerprint: fingerprint,
+            receivedAt: sms.receivedAt.toUtc(),
+            status: 'pendingReview',
+            direction: Value(parsed.direction?.name),
+            amountRial: Value(parsed.amountRial),
+            balanceRial: Value(parsed.balanceRial),
+            feeRial: Value(parsed.feeRial),
+            accountTail: Value(parsed.accountTail),
+            typeHint: Value(parsed.typeHint.name),
+            merchant: Value(parsed.merchant),
+            description: Value(parsed.description),
+            issues: Value(parsed.issues.join('; ')),
+            inTextAt: Value(resolveSmsStamp(parsed.occurredAt, sms.receivedAt)),
+            channel: Value(parsed.channel),
+          ),
+        );
+    if (parsed.kind == SmsKind.nonTransaction || parsed.kind == SmsKind.otp) {
+      await _setItemStatus(id, 'ignored');
+      ignored++;
+    } else if (senderStatus == SenderStatus.rejected) {
+      await _setItemStatus(id, 'rejected');
+      rejected++;
+    } else if (senderStatus == SenderStatus.approved &&
+        parsed.kind == SmsKind.transaction) {
+      final item = await (_db.select(
+        _db.smsInboxItems,
+      )..where((t) => t.id.equals(id))).getSingle();
+      if (await senders.recordTransaction(item)) {
+        recorded++;
+      } else {
+        pending++;
+      }
+    } else {
+      pending++;
+      if (parsed.kind == SmsKind.unparsed) unparsed++;
+    }
+    return counts();
   }
 
   Future<void> _setItemStatus(String id, String status) =>
@@ -582,8 +746,9 @@ class SmsPlatform {
       ];
     } on MissingPluginException {
       return const [];
-    } on PlatformException {
-      return const [];
+    } on PlatformException catch (e) {
+      // Audit L-30: a failed drain is not "0 messages".
+      throw StateError('sms inbox unavailable: ${e.code}');
     }
   }
 
@@ -634,8 +799,8 @@ class SmsPlatform {
       ];
     } on MissingPluginException {
       return const [];
-    } on PlatformException {
-      return const [];
+    } on PlatformException catch (e) {
+      throw StateError('sms inbox unavailable: ${e.code}');
     }
   }
 }

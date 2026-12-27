@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../../core/app_lock.dart';
 
 /// Invite-only email/password account (step 8.2, R-018, R-039).
@@ -160,7 +162,10 @@ typedef AuthTransport = Future<AuthHttpResponse> Function(
   String? body,
 );
 
-Future<AuthHttpResponse> _ioTransport(
+/// Real HTTP transport. Visible for tests so a loopback server
+/// can prove the exact bytes on the wire (audit R-096, L-03).
+@visibleForTesting
+Future<AuthHttpResponse> ioAuthTransport(
   String method,
   Uri uri,
   Map<String, String> headers,
@@ -172,7 +177,12 @@ Future<AuthHttpResponse> _ioTransport(
   try {
     final request = await client.openUrl(method, uri);
     headers.forEach(request.headers.set);
-    if (body != null) request.write(body);
+    // L-03: request.write() encodes with latin1 when the
+    // content type carries no charset -- a Persian password
+    // threw (with the password inside the exception message)
+    // and a latin1-range password reached the server corrupted.
+    // Always send explicit UTF-8 bytes.
+    if (body != null) request.add(utf8.encode(body));
     final response = await request.close().timeout(const Duration(seconds: 30));
     // Step 8.6: cap the response body so a hostile/broken server
     // cannot OOM the app with an unbounded payload. The largest
@@ -201,6 +211,15 @@ HttpClient _newClient() => HttpClient()
 
 HttpClient _sharedClient = _newClient();
 
+/// Test hook: drop the pooled client so the next transport
+/// call creates a fresh one (flutter_test's mock HttpClient
+/// would otherwise stay pooled from an earlier access).
+@visibleForTesting
+void resetIoAuthTransportForTest() {
+  _sharedClient.close(force: true);
+  _sharedClient = _newClient();
+}
+
 class AuthService {
   AuthService({
     this._config = AuthConfig.fromEnvironment,
@@ -208,7 +227,7 @@ class AuthService {
     AuthTransport? transport,
     DateTime Function()? clock,
   }) : _store = store ?? PlatformSecureStore(),
-       _transport = transport ?? _ioTransport,
+       _transport = transport ?? ioAuthTransport,
        _clock = clock ?? DateTime.now;
 
   static const _sessionKey = 'locket.auth.session.v1';
@@ -345,7 +364,15 @@ class AuthService {
       'email': email.trim().toLowerCase(),
       'password': password,
     });
-    if (response.statusCode != 200) return false;
+    if (response.statusCode != 200) {
+      // L-27: only a genuine credential rejection means "wrong
+      // password". Rate limits and server errors must surface as
+      // themselves, not send the owner retyping a correct
+      // password (or, worse, minting wraps against it).
+      final failure = _mapFailure(response);
+      if (failure == AuthFailure.invalidCredentials) return false;
+      throw AuthException(failure);
+    }
     try {
       final session = _sessionFrom(response);
       await _call(
@@ -363,6 +390,9 @@ class AuthService {
 
   /// Send the password-reset email. The server answers the same way
   /// whether or not the account exists, and so does this client.
+  /// L-19: no custom SMTP is configured on the live project, so
+  /// this mail does not reach users yet; the UI must not offer it
+  /// until SMTP exists. Kept for that day, unused by the UI now.
   Future<void> requestPasswordReset(String email) async {
     final response = await _call('POST', '/auth/v1/recover', {
       'email': email.trim().toLowerCase(),
@@ -371,9 +401,10 @@ class AuthService {
     throw AuthException(_mapFailure(response));
   }
 
-  /// Resend the sign-up confirmation email (phase-8 audit: the
-  /// first email can be lost or expire; without this the invited
-  /// account is stuck). Same anti-enumeration answer as reset.
+  /// Resend the sign-up confirmation email. Same anti-enumeration
+  /// answer as reset. L-19: email confirmation is off server-side
+  /// (autoconfirm) and no custom SMTP exists, so the UI no longer
+  /// offers this; kept unused for a future SMTP setup.
   Future<void> resendConfirmation(String email) async {
     final response = await _call('POST', '/auth/v1/resend', {
       'type': 'signup',
@@ -641,14 +672,19 @@ class AuthService {
         text.contains('invalid login credentials')) {
       return AuthFailure.invalidCredentials;
     }
-    if (text.contains('weak_password') || text.contains('password')) {
+    // L-27: only the server's weak_password code means weak.
+    // Any other message merely mentioning "password" (expired,
+    // reuse, policy, ...) must not be reported as weakness.
+    if (code.toLowerCase() == 'weak_password') {
       return AuthFailure.weakPassword;
     }
     if (text.contains('user_already_exists') ||
         text.contains('already registered')) {
       return AuthFailure.emailTaken;
     }
-    if (response.statusCode == 429 || text.contains('rate limit')) {
+    if (response.statusCode == 429 ||
+        text.contains('rate limit') ||
+        text.contains('rate_limit')) {
       return AuthFailure.rateLimited;
     }
     if (response.statusCode >= 500) return AuthFailure.server;
@@ -669,15 +705,22 @@ class AuthService {
       return await _transport(method, Uri.parse('${_config.url}$path'), {
         'apikey': _config.publishableKey,
         'Authorization': 'Bearer ${bearer ?? _config.publishableKey}',
-        'Content-Type': 'application/json',
+        'Content-Type': 'application/json; charset=utf-8',
         ...extraHeaders,
       }, body == null ? null : jsonEncode(body));
+    } on AuthException {
+      rethrow;
     } on SocketException {
       throw const AuthException(AuthFailure.offline);
     } on TimeoutException {
       throw const AuthException(AuthFailure.offline);
     } on HttpException {
       throw const AuthException(AuthFailure.offline);
+    } catch (_) {
+      // L-03: never let a raw transport exception escape -- its
+      // message can embed the request body (the password). The
+      // UI gets a plain, secret-free failure instead.
+      throw const AuthException(AuthFailure.unknown);
     }
   }
 }

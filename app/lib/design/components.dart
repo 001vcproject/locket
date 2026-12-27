@@ -2,6 +2,7 @@
 // Spec: docs/design/redesign/COMPONENTS.md. Common states: pressed
 // scale .96, focused 2px accent outline offset 2, disabled opacity
 // .45 with no input, Persian semantics labels, 48dp targets.
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import 'dart:async';
@@ -9,6 +10,10 @@ import 'dart:async';
 import '../core/money.dart' show toPersianDigits;
 import 'motion.dart';
 import 'tokens.dart';
+
+class _LongPressIntent extends Intent {
+  const _LongPressIntent();
+}
 
 /// Press dip + focus ring + disabled dimming shared by controls.
 class SadafPressable extends StatefulWidget {
@@ -75,7 +80,19 @@ class _SadafPressableState extends State<SadafPressable> {
     // node does not duplicate the button label.
     return FocusableActionDetector(
       enabled: enabled,
+      // Audit R-096 L-13: F2 / context-menu key = long press, so
+      // long-press-only actions (category rename) work by keyboard.
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.f2): _LongPressIntent(),
+        SingleActivator(LogicalKeyboardKey.contextMenu): _LongPressIntent(),
+      },
       actions: {
+        _LongPressIntent: CallbackAction<_LongPressIntent>(
+          onInvoke: (_) {
+            widget.onLongPress?.call();
+            return null;
+          },
+        ),
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (_) {
             widget.onTap?.call();
@@ -95,9 +112,11 @@ class _SadafPressableState extends State<SadafPressable> {
         enabled: enabled,
         selected: widget.selected,
         label: widget.semanticLabel,
-        // No Semantics.onTap: GestureDetector below already
-        // contributes the tap action; both would duplicate the
-        // semantics node.
+        // Audit R-096 L-14: with an explicit label the child text
+        // is excluded below, so the tap action lives here; without
+        // one the GestureDetector contributes it and the child
+        // text becomes the label. Either way: one node, one label.
+        onTap: widget.semanticLabel == null ? null : widget.onTap,
         child: GestureDetector(
           onTap: widget.onTap,
           onLongPress: widget.onLongPress,
@@ -122,11 +141,156 @@ class _SadafPressableState extends State<SadafPressable> {
                   width: 2,
                 ),
               ),
-              child: Opacity(opacity: enabled ? 1 : 0.45, child: widget.child),
+              child: Opacity(
+                opacity: enabled ? 1 : 0.45,
+                child: widget.semanticLabel == null
+                    ? widget.child
+                    : ExcludeSemantics(child: widget.child),
+              ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Focusable tap target with no layout footprint (audit R-096
+/// L-13): keyboard Enter/Space and screen-reader tap activate
+/// [onTap], focus shows a 2px accent ring painted over the child
+/// (foreground decoration, so size never changes). Use where
+/// [SadafPressable]'s padding/scale would break the layout.
+class SadafTapTarget extends StatefulWidget {
+  const SadafTapTarget({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.onLongPress,
+    this.semanticLabel,
+    this.selected,
+    this.checked,
+    this.expanded,
+    this.radius = SadafRadius.md,
+    this.excludeChildSemantics = true,
+  });
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final String? semanticLabel;
+  final bool? selected;
+  final bool? checked;
+  final bool? expanded;
+  final double radius;
+
+  /// False when the child holds its own controls (e.g. a deck
+  /// card's counter button) that must stay reachable.
+  final bool excludeChildSemantics;
+  @override
+  State<SadafTapTarget> createState() => _SadafTapTargetState();
+}
+
+class _SadafTapTargetState extends State<SadafTapTarget> {
+  bool _focused = false;
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return FocusableActionDetector(
+      enabled: enabled,
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          },
+        ),
+        ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          },
+        ),
+      },
+      onShowFocusHighlight: (v) => setState(() => _focused = v),
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        selected: widget.selected,
+        checked: widget.checked,
+        expanded: widget.expanded,
+        label: widget.semanticLabel,
+        onTap: widget.excludeChildSemantics ? widget.onTap : null,
+        onLongPress: widget.excludeChildSemantics ? widget.onLongPress : null,
+        child: GestureDetector(
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          child: Container(
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(widget.radius),
+              border: Border.all(
+                color: _focused ? SadafColor.accent : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: widget.excludeChildSemantics && widget.semanticLabel != null
+                ? ExcludeSemantics(child: widget.child)
+                : widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Error shake that never leaves the tree (audit R-096 L-07):
+/// wrapping/unwrapping the field rebuilt its EditableText and
+/// dropped focus + keyboard when an error cleared. The wrapper
+/// is always present; it only animates on false -> true, and
+/// reduced motion zeroes the offset instead of removing it.
+class SadafShake extends StatefulWidget {
+  const SadafShake({super.key, required this.trigger, required this.child});
+  final bool trigger;
+  final Widget child;
+  @override
+  State<SadafShake> createState() => _SadafShakeState();
+}
+
+class _SadafShakeState extends State<SadafShake>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 380),
+  );
+
+  @override
+  void didUpdateWidget(SadafShake old) {
+    super.didUpdateWidget(old);
+    if (!old.trigger && widget.trigger) _c.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, child) {
+        final t = _c.value;
+        // Same ±10px profile as the old TweenAnimationBuilder.
+        final dx = reduce || t == 0 || t == 1
+            ? 0.0
+            : t < 0.25
+            ? -10 * (t / 0.25)
+            : t < 0.75
+            ? -10 + 20 * ((t - 0.25) / 0.5)
+            : 10 - 10 * ((t - 0.75) / 0.25);
+        return Transform.translate(offset: Offset(dx, 0), child: child);
+      },
+      child: widget.child,
     );
   }
 }
@@ -446,25 +610,7 @@ class SadafField extends StatelessWidget {
         ),
       ),
     );
-    if (error != null && !MediaQuery.disableAnimationsOf(context)) {
-      // Error shake 380ms, ±10px (COMPONENTS.md).
-      field = TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 380),
-        builder: (_, t, child) => Transform.translate(
-          offset: Offset(
-            (t < 0.25
-                ? -10 * (t / 0.25)
-                : t < 0.75
-                ? -10 + 20 * ((t - 0.25) / 0.5)
-                : 10 - 10 * ((t - 0.75) / 0.25)),
-            0,
-          ),
-          child: child,
-        ),
-        child: field,
-      );
-    }
+    field = SadafShake(trigger: error != null, child: field);
     return Opacity(
       opacity: enabled ? 1 : 0.45,
       child: Column(
@@ -497,13 +643,16 @@ class SadafChip extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.onLongPress,
   });
   final String label;
   final bool selected;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   @override
   Widget build(BuildContext context) => SadafPressable(
     onTap: onTap,
+    onLongPress: onLongPress,
     semanticLabel: label,
     selected: selected,
     child: Container(
@@ -629,9 +778,11 @@ class SadafSwitch extends StatelessWidget {
       toggled: value,
       enabled: enabled,
       label: label,
+      // Audit R-096 L-14: one node only -- the outer Semantics
+      // carries label + toggled state; the pressable adds focus
+      // and keyboard activation without a second labelled node.
       child: SadafPressable(
         onTap: enabled ? () => onChanged!(!value) : null,
-        semanticLabel: label,
         child: Opacity(
           opacity: enabled ? 1 : 0.45,
           child: SizedBox(
@@ -860,9 +1011,9 @@ class SadafRow extends StatelessWidget {
       ),
     );
     if (onTap == null) return row;
-    return Semantics(
-      button: true,
-      label: title,
+    // Audit R-096 L-14: MergeSemantics folds title/caption/
+    // trailing into the one button node (no duplicate label).
+    return MergeSemantics(
       child: InkWell(onTap: onTap, child: row),
     );
   }
@@ -1015,9 +1166,8 @@ class SadafBanner extends StatelessWidget {
       ),
     );
     if (onTap == null) return banner;
-    return Semantics(
-      button: true,
-      label: text,
+    // Audit R-096 L-14: one merged button node, text read once.
+    return MergeSemantics(
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(SadafRadius.lg),

@@ -44,7 +44,15 @@ class BackupException implements Exception {
 enum BackupErrorKind {
   wrongPassphrase,
   corrupted,
+
+  /// Made by a newer app/schema version; updating the app is the fix.
   unsupportedVersion,
+
+  /// Same-or-older schema but structurally incompatible (unknown
+  /// table/column, or a missing column this schema requires).
+  /// Distinct from [unsupportedVersion] so the UI never tells the
+  /// owner an older backup was made by a newer app (audit L-05).
+  incompatible,
   weakPassphrase,
 }
 
@@ -178,25 +186,46 @@ class BackupService {
     // strip them instead of restoring them.
     tables.removeWhere((name, _) => excludedTables.contains(name));
     final current = await _currentTables();
-    // Validate everything before writing anything.
+    final columnInfo = await _currentColumnInfo();
+    // Validate everything before writing anything. Audit L-05:
+    // an older backup (schemaVersion <= current, checked above)
+    // restores when its columns are a SUBSET of the current ones,
+    // in any order -- a column added since the backup simply
+    // takes its NULL/default, because the INSERT below names only
+    // the backup's columns. Unknown tables/columns and missing
+    // required columns are incompatible, not "newer version".
     for (final entry in tables.entries) {
       final columns = current[entry.key];
       if (columns == null) {
         throw BackupException(
-          BackupErrorKind.unsupportedVersion,
+          BackupErrorKind.incompatible,
           'Backup contains unknown table ${entry.key}.',
         );
       }
       final table = (entry.value! as Map).cast<String, Object?>();
       final backupColumns = (table['columns']! as List).cast<String>();
-      if (!_sameColumns(backupColumns, columns)) {
+      final backupColumnSet = backupColumns.toSet();
+      if (backupColumns.isEmpty ||
+          backupColumnSet.length != backupColumns.length ||
+          !backupColumnSet.every(columns.contains)) {
         throw BackupException(
-          BackupErrorKind.unsupportedVersion,
-          'Backup table ${entry.key} does not match this app version.',
+          BackupErrorKind.incompatible,
+          'Backup table ${entry.key} has columns this app version '
+          'does not know.',
         );
       }
+      final info = columnInfo[entry.key]!;
+      for (final column in columns) {
+        if (!backupColumnSet.contains(column) && !(info[column] ?? false)) {
+          throw BackupException(
+            BackupErrorKind.incompatible,
+            'Backup table ${entry.key} is missing required column '
+            '$column.',
+          );
+        }
+      }
       for (final row in (table['rows']! as List)) {
-        if (row is! List || row.length != columns.length) {
+        if (row is! List || row.length != backupColumns.length) {
           throw const BackupException(
             BackupErrorKind.corrupted,
             'Backup row shape is invalid.',
@@ -333,6 +362,33 @@ class BackupService {
     return tables;
   }
 
+  /// Per table/column: may an older backup omit this column?
+  /// True only when SQLite can fill it -- nullable or carrying a
+  /// default -- and it is not (part of) the primary key, whose
+  /// identity a restore must never invent (audit L-05).
+  Future<Map<String, Map<String, bool>>> _currentColumnInfo() async {
+    final rows = await _db
+        .customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' "
+          "AND name NOT LIKE 'sqlite_%' ORDER BY name;",
+        )
+        .get();
+    final result = <String, Map<String, bool>>{};
+    for (final row in rows) {
+      final name = row.read<String>('name');
+      final info = await _db
+          .customSelect('PRAGMA table_info(${_quote(name)});')
+          .get();
+      result[name] = {
+        for (final c in info)
+          c.read<String>('name'):
+              c.read<int>('pk') == 0 &&
+              (c.read<int>('notnull') == 0 || c.data['dflt_value'] != null),
+      };
+    }
+    return result;
+  }
+
   Future<Map<String, Object?>> _decrypt(
     Uint8List bytes,
     String passphrase,
@@ -448,10 +504,6 @@ class BackupService {
 
   static String _quote(String identifier) =>
       '"${identifier.replaceAll('"', '""')}"';
-
-  static bool _sameColumns(List<String> a, List<String> b) =>
-      a.length == b.length &&
-      List.generate(a.length, (i) => a[i] == b[i]).every((e) => e);
 
   /// JSON-safe cell encoding. Blobs are tagged so they round-trip;
   /// ints, doubles, strings and null are native JSON values. Drift

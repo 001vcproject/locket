@@ -704,7 +704,10 @@ class RemindersService {
             id: '${r.id}#$index',
             fireAtUtc: fire,
             title: r.title,
-            body: '${entry.kind.label}، ${reminderDueLabel(due, nowUtc: now)}',
+            // Audit L-10: «امروز/فردا» is relative to when the
+            // notification fires (after advance/snooze), not to
+            // when it was scheduled.
+            body: '${entry.kind.label}، ${reminderDueLabel(due, nowUtc: fire)}',
           ),
         );
       }

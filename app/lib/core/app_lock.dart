@@ -203,6 +203,12 @@ class AppLockService {
   final DateTime Function() _now;
   final Random _random;
 
+  /// Audit L-26: monotonic in-process lockout deadline. Moving the
+  /// wall clock forward cannot shorten a lockout in this run; the
+  /// persisted wall-clock deadline still covers restarts.
+  final Stopwatch _mono = Stopwatch()..start();
+  Duration? _monoLockedUntilElapsed;
+
   /// Backoff after the n-th consecutive wrong PIN (1-based). The
   /// first typo costs one second; guessing quickly becomes useless.
   static Duration lockoutForAttempt(int failedAttempts) {
@@ -262,14 +268,28 @@ class AppLockService {
     }
     final now = _now();
     final until = record.lockedUntil;
+    var remaining = Duration.zero;
     if (until != null && until.isAfter(now)) {
-      throw PinLockoutException(until.difference(now));
+      remaining = until.difference(now);
+      // A clock moved backwards must not lock the owner out for
+      // longer than the schedule's maximum.
+      final cap = lockoutForAttempt(record.failedAttempts);
+      if (cap > Duration.zero && remaining > cap) remaining = cap;
+    }
+    final monoUntil = _monoLockedUntilElapsed;
+    if (monoUntil != null) {
+      final monoRemaining = monoUntil - _mono.elapsed;
+      if (monoRemaining > remaining) remaining = monoRemaining;
+    }
+    if (remaining > Duration.zero) {
+      throw PinLockoutException(remaining);
     }
     // Audit H1: persist the incremented counter and provisional
     // lockout BEFORE the expensive Argon2 unwrap, so killing the
     // app mid-attempt cannot erase the attempt from the count.
     final attempts = record.failedAttempts + 1;
     final lockout = lockoutForAttempt(attempts);
+    _monoLockedUntilElapsed = _mono.elapsed + lockout;
     await _writeRecord(
       record.copyWith(
         failedAttempts: attempts,
@@ -278,6 +298,7 @@ class AppLockService {
     );
     try {
       final deviceKey = await _unwrap(pin, record);
+      _monoLockedUntilElapsed = null;
       await _writeRecord(record.copyWith(failedAttempts: 0, lockedUntil: null));
       return base64Encode(deviceKey);
     } on SecretBoxAuthenticationError {
@@ -354,6 +375,7 @@ class AppLockService {
     final record = await _readRecord();
     if (record != null &&
         (record.failedAttempts != 0 || record.lockedUntil != null)) {
+      _monoLockedUntilElapsed = null;
       await _writeRecord(record.copyWith(failedAttempts: 0, lockedUntil: null));
     }
     return passphrase;

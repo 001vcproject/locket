@@ -10,12 +10,17 @@
 /// accounts/transactions schema; accounts screen is step 5.6,
 /// reconciliation step 5.5, categories step 5.7).
 ///
-/// Same-bank auto-approval (R-094): banks send from several sender
-/// IDs, so a new (or still-pending) sender that is confidently
-/// identified as the same bank as an already-approved sender, on a
-/// bank-like transaction SMS, is approved without blocking its
-/// transactions. The guards are strict: unknown or ambiguous
-/// identification still queues for the owner, any rejected sender
+/// Same-bank auto-approval (R-094, hardened by audit L-01): banks
+/// send from several sender IDs, so a new (or still-pending)
+/// sender whose ID exactly names the same bank as an
+/// already-approved sender, on a bank-like transaction SMS, is
+/// approved without blocking its transactions -- but only with
+/// corroboration: the message's account tail must match an
+/// account that bank already has, or (tail-less banks like Blu)
+/// the sender ID must be exactly a bank alias and a tail-less
+/// account of that bank must exist. A copied bank header in the
+/// body, a substring sender match, or a numeric sender ID never
+/// auto-approves; those queue for the owner. Any rejected sender
 /// of that bank disables auto-approval for the bank, and revoking
 /// an auto-approved sender lands it in the rejected section like
 /// any other approval, which also stops later auto-approvals.
@@ -97,6 +102,7 @@ class SenderApprovalService {
     required DateTime seenAt,
     bool confidentBank = false,
     bool bankLikeTransaction = false,
+    String? accountTail,
   }) async {
     final existing = await _senderRow(senderId);
     final now = DateTime.now().toUtc();
@@ -121,6 +127,7 @@ class SenderApprovalService {
         bank: bankGuess,
         confidentBank: confidentBank,
         bankLikeTransaction: bankLikeTransaction,
+        accountTail: accountTail,
       );
       await refreshBadge();
       return (
@@ -157,6 +164,7 @@ class SenderApprovalService {
         bank: bankGuess,
         confidentBank: confidentBank,
         bankLikeTransaction: bankLikeTransaction,
+        accountTail: accountTail,
       );
       if (auto.autoApproved) {
         await refreshBadge();
@@ -172,19 +180,25 @@ class SenderApprovalService {
 
   /// Same-bank auto-approval (R-094), the exact rule: a pending
   /// sender is approved without owner action only when the current
-  /// SMS confidently identifies its bank ([confidentBank], see
-  /// identifyBankConfidently) and is a bank-like transaction
-  /// ([bankLikeTransaction]), that bank is known and matches the
-  /// sender's stored bank (or fills an unknown one), another
-  /// sender of the same bank is already approved, and no sender
-  /// of that bank is rejected. Held items convert through the
-  /// normal approval path, so fingerprint dedupe keeps recording
-  /// exactly-once. Anything else leaves the sender pending.
+  /// SMS confidently identifies its bank from the sender ID
+  /// itself ([confidentBank], see identifyBankConfidently) and is
+  /// a bank-like transaction ([bankLikeTransaction]), that bank
+  /// is known and matches the sender's stored bank (or fills an
+  /// unknown one), another sender of the same bank is already
+  /// approved, no sender of that bank is rejected, AND the
+  /// message is corroborated (audit L-01, [_corroborated]): its
+  /// [accountTail] matches an existing account of that bank, or
+  /// it carries no tail, the sender ID is exactly a bank alias
+  /// and a tail-less account of that bank exists (Blu). Held
+  /// items convert through the normal approval path, so
+  /// fingerprint dedupe keeps recording exactly-once. Anything
+  /// else leaves the sender pending for the owner.
   Future<({bool autoApproved, int converted})> maybeAutoApprovePending({
     required String senderId,
     required BankId bank,
     required bool confidentBank,
     required bool bankLikeTransaction,
+    String? accountTail,
   }) async {
     const no = (autoApproved: false, converted: 0);
     // Audit C2: a personal mobile number never auto-approves,
@@ -201,6 +215,13 @@ class SenderApprovalService {
     // ambiguous history; the owner decides, not the sweep.
     if (row.bank != BankId.unknown.name && row.bank != bank.name) return no;
     if (!await _autoApprovalAllowed(bank.name, exceptSenderId: senderId)) {
+      return no;
+    }
+    if (!await _corroborated(
+      senderId: senderId,
+      bank: bank,
+      accountTail: accountTail,
+    )) {
       return no;
     }
     if (row.bank == BankId.unknown.name) {
@@ -241,14 +262,56 @@ class SenderApprovalService {
     return hasApproved;
   }
 
+  /// Audit L-01 corroboration for auto-approval. With a tail:
+  /// an existing (not deleted) account of this bank must carry
+  /// exactly that tail, so a new sender for a different account
+  /// of the same bank still waits for the owner. Without a tail
+  /// (Blu's template has none): the sender ID must be exactly a
+  /// bank alias (`blu`, `BluBank` -- not `BluPromo`) and the bank
+  /// must already have a tail-less account, i.e. the approved
+  /// sibling's account this message would land in. A tail-less
+  /// message for a bank whose accounts all carry tails is not
+  /// corroborated and stays manual.
+  Future<bool> _corroborated({
+    required String senderId,
+    required BankId bank,
+    required String? accountTail,
+  }) async {
+    if (accountTail != null) {
+      final matches =
+          await (_db.select(_db.bankAccounts)..where(
+                (t) =>
+                    t.bank.equals(bank.name) &
+                    t.accountTail.equals(accountTail) &
+                    t.deletedAt.isNull(),
+              ))
+              .get();
+      return matches.isNotEmpty;
+    }
+    if (!senderIsExactBankAlias(senderId, bank)) return false;
+    final tailLess =
+        await (_db.select(_db.bankAccounts)..where(
+              (t) =>
+                  t.bank.equals(bank.name) &
+                  t.accountTail.isNull() &
+                  t.deletedAt.isNull(),
+            ))
+            .get();
+    return tailLess.isNotEmpty;
+  }
+
   /// One-time update sweep (R-094): pending senders that were
   /// already waiting when this rule shipped resolve without owner
   /// action when their stored bank is known, another sender of
   /// that bank is approved, no sender of that bank is rejected,
   /// and a held item is a valid bank-like transaction of that same
-  /// bank (amount + direction + balance or masked tail). The raw
-  /// SMS is gone by design (R-047), so the stored parsed fields
-  /// are the evidence; the appMeta flag makes this run exactly
+  /// bank (amount + direction + balance or masked tail). Audit
+  /// L-01 applies here too: the sender ID itself must exactly
+  /// name that bank (a numeric/substring sender whose stored
+  /// bank came from a copied body header is not swept in) and a
+  /// held item must be corroborated by tail / exact alias. The
+  /// raw SMS is gone by design (R-047), so the stored parsed
+  /// fields are the evidence; the appMeta flag makes this run exactly
   /// once, so a sender the owner later restores to pending is
   /// never swept back in. Returns how many senders resolved.
   /// Held items convert through [approve], so no duplicates.
@@ -280,12 +343,28 @@ class SenderApprovalService {
                     t.kind.equals(SmsKind.transaction.name),
               ))
               .get();
-      final valid = held.any(
-        (item) =>
-            item.direction != null &&
-            item.amountRial != null &&
-            (item.balanceRial != null || item.accountTail != null),
+      final bank = BankId.values.firstWhere(
+        (b) => b.name == sender.bank,
+        orElse: () => BankId.unknown,
       );
+      final identification = identifyBankConfidently(sender: sender.senderId);
+      if (!identification.confident || identification.bank != bank) continue;
+      var valid = false;
+      for (final item in held) {
+        if (item.direction == null ||
+            item.amountRial == null ||
+            (item.balanceRial == null && item.accountTail == null)) {
+          continue;
+        }
+        if (await _corroborated(
+          senderId: sender.senderId,
+          bank: bank,
+          accountTail: item.accountTail,
+        )) {
+          valid = true;
+          break;
+        }
+      }
       if (!valid) continue;
       await approve(sender.senderId);
       resolved++;
@@ -308,18 +387,26 @@ class SenderApprovalService {
   /// transactions. Unparsed items stay in review. Returns how many
   /// transactions were recorded.
   Future<int> approve(String senderId) async {
-    await _setStatus(senderId, SenderStatus.approved);
-    final held =
-        await (_db.select(_db.smsInboxItems)..where(
-              (t) =>
-                  t.sender.equals(senderId) &
-                  t.status.isIn(['pendingReview', 'rejected']),
-            ))
-            .get();
-    var converted = 0;
-    for (final item in held) {
-      if (await _convert(item)) converted++;
-    }
+    // Audit L-04: approval + held conversions are one transaction,
+    // so a crash/failure mid-conversion cannot leave an approved
+    // sender whose held items were half-converted (or the reverse).
+    // Enrichment/reconciliation below are recomputable and stay
+    // outside; they rerun on the next drain/approval.
+    final converted = await _db.transaction(() async {
+      await _setStatus(senderId, SenderStatus.approved);
+      final held =
+          await (_db.select(_db.smsInboxItems)..where(
+                (t) =>
+                    t.sender.equals(senderId) &
+                    t.status.isIn(['pendingReview', 'rejected']),
+              ))
+              .get();
+      var count = 0;
+      for (final item in held) {
+        if (await _convert(item)) count++;
+      }
+      return count;
+    });
     await refreshBadge();
     if (converted > 0) {
       // Held OTP hints may name the just-converted purchases
@@ -379,7 +466,14 @@ class SenderApprovalService {
   /// Idempotent on the SMS fingerprint (R-043).
   Future<bool> recordTransaction(SmsInboxItem item) => _convert(item);
 
-  Future<bool> _convert(SmsInboxItem item) async {
+  /// One conversion is atomic (audit L-04): account creation,
+  /// transaction insert, balance update and the inbox status
+  /// land together or not at all. Drift nests this as a savepoint
+  /// inside approve()/process() transactions.
+  Future<bool> _convert(SmsInboxItem item) =>
+      _db.transaction(() => _convertInTransaction(item));
+
+  Future<bool> _convertInTransaction(SmsInboxItem item) async {
     if (item.kind != SmsKind.transaction.name ||
         item.direction == null ||
         item.amountRial == null) {
@@ -510,7 +604,26 @@ class SenderApprovalService {
     required BankId bank,
     required String? tail,
   }) async {
-    if (bank == BankId.unknown || item.bank != BankId.unknown.name) return;
+    // Audit L-04: the relabel/move is one transaction; only the
+    // recomputable reconciliation runs after it commits.
+    final newId = await _db.transaction(
+      () => _relabelInTransaction(item, bank: bank, tail: tail),
+    );
+    if (newId != null) {
+      await ReconciliationService(_db)
+          .reconcileAccount(newId, fullHistory: true);
+    }
+  }
+
+  /// Returns the merged account id when a transaction moved.
+  Future<String?> _relabelInTransaction(
+    SmsInboxItem item, {
+    required BankId bank,
+    required String? tail,
+  }) async {
+    if (bank == BankId.unknown || item.bank != BankId.unknown.name) {
+      return null;
+    }
     final now = DateTime.now().toUtc();
     await (_db.update(
       _db.smsInboxItems,
@@ -532,18 +645,20 @@ class SenderApprovalService {
     final tx = await (_db.select(
       _db.bankTransactions,
     )..where((t) => t.fingerprint.equals(item.fingerprint))).getSingleOrNull();
-    if (tx == null) return;
+    if (tx == null) return null;
     final oldAccount = await (_db.select(
       _db.bankAccounts,
     )..where((t) => t.id.equals(tx.accountId))).getSingleOrNull();
-    if (oldAccount == null || oldAccount.bank != BankId.unknown.name) return;
+    if (oldAccount == null || oldAccount.bank != BankId.unknown.name) {
+      return null;
+    }
     final newId = await accountIdFor(
       bank: bank.name,
       tail: tail ?? item.accountTail ?? oldAccount.accountTail,
       sender: item.sender,
       now: now,
     );
-    if (newId == oldAccount.id) return;
+    if (newId == oldAccount.id) return null;
     // Preserve owner card settings on the merged account.
     await (_db.update(
       _db.bankAccounts,
@@ -564,7 +679,7 @@ class SenderApprovalService {
     await (_db.delete(
       _db.bankAccounts,
     )..where((t) => t.id.equals(oldAccount.id))).go();
-    await ReconciliationService(_db).reconcileAccount(newId, fullHistory: true);
+    return newId;
   }
 
   /// Senders grouped for the review screen, newest activity first,

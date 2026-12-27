@@ -24,7 +24,7 @@ The live status is in `STATUS.md`. In one line: "v1.2.x shipped: complete Sadaf 
 
 - Language / runtime: Dart
 - Framework / tools: Flutter (Android primary, Windows desktop secondary)
-- Database / storage: Offline-first, sync-ready, encrypted local storage (Drift/SQLite + SQLCipher, D-012) with Supabase synchronization
+- Database / storage: Offline-first encrypted local storage (Drift/SQLite + SQLCipher, D-012) with Supabase synchronization
 - User interface: Standard Persian (fa-IR), right-to-left, light/default theme only
 - Testing: `flutter test` (in `app/`)
 
@@ -37,10 +37,19 @@ The live status is in `STATUS.md`. In one line: "v1.2.x shipped: complete Sadaf 
 
 App code is in `app/`. Run `cd app && flutter pub get && flutter test`; `flutter run` needs an Android device/emulator with Android SDK, or a Windows machine for the Windows build. The approved Sadaf design prototype is at `prototype/redesign/index.html`.
 
+Without Supabase defines the app runs fully offline. To enable encrypted sync, pass the project URL and publishable key (never a service-role key):
+
+```bash
+flutter run --dart-define=SUPABASE_URL=https://<project-ref>.supabase.co \
+            --dart-define=SUPABASE_PUBLISHABLE_KEY=<publishable-key>
+```
+
+Backend setup, migrations and the RLS test are documented in [`supabase/README.md`](supabase/README.md).
+
 ## Project structure
 
 ```text
-[project-name]/
+locket/
 |-- AGENTS.md                        Project conventions for AI assistants
 |-- CLAUDE.md                        Short pointer to AGENTS.md for Claude Code
 |-- GEMINI.md                        Short pointer to AGENTS.md for Gemini CLI

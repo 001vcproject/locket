@@ -59,6 +59,7 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   String _query = '';
   bool _loaded = false;
+  bool _failed = false;
   List<NoteEntry> _notes = const [];
   List<ReminderEntry> _reminders = const [];
   List<ObligationEntry> _obligations = const [];
@@ -77,6 +78,20 @@ class _SearchPageState extends State<SearchPage> {
       setState(() => _loaded = true);
       return;
     }
+    try {
+      await _loadInner(db);
+    } catch (_) {
+      // Audit R-096 L-30: retry state, not endless skeleton.
+      if (mounted) {
+        setState(() {
+          _loaded = true;
+          _failed = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInner(LocketDatabase db) async {
     // Archived notes stay findable; trash does not.
     final noteLists = await Future.wait([
       NotesService(db).list(),
@@ -105,6 +120,7 @@ class _SearchPageState extends State<SearchPage> {
       _transactions = transactions;
       _vault = vault;
       _loaded = true;
+      _failed = false;
     });
   }
 
@@ -330,6 +346,16 @@ class _SearchPageState extends State<SearchPage> {
                 const SizedBox(height: SadafSpace.s4),
                 if (!_loaded)
                   const SadafSkeleton(bars: 4)
+                else if (_failed)
+                  SadafErrorState(
+                    onRetry: () {
+                      setState(() {
+                        _loaded = false;
+                        _failed = false;
+                      });
+                      _load();
+                    },
+                  )
                 else if (query.isEmpty)
                   const SadafEmptyState(
                     icon: Icons.search,

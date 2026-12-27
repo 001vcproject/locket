@@ -234,6 +234,7 @@ class _AccountsPageState extends State<AccountsPage> {
                   ),
               ],
               onTapCard: (i) => _openAccount(data.visible[i]),
+              cardLabels: [for (final view in data.visible) view.title],
             ),
             if (data.visible.length > 1)
               Padding(

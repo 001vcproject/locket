@@ -291,28 +291,55 @@ class SmsImportService {
   }
 }
 
+/// app_meta key for the catch-up scan watermark (audit L-02).
+/// The `device.` prefix keeps it out of backups and sync: it
+/// describes this phone's SMS inbox, not the owner's data.
+const smsScanWatermarkKey = 'device.smsScanWatermark';
+
 /// Mandatory catch-up scan on app open (R-043, phase-5 audit):
 /// the background receiver is best-effort (battery savers, revoked
 /// permission, killed process), so after unlock the inbox is
-/// re-scanned from shortly before the newest processed message
-/// and anything missed is routed exactly like live capture.
+/// re-scanned from shortly before the newest scanned message and
+/// anything missed is routed exactly like live capture.
 /// Fingerprint dedupe makes re-scanning already-known messages a
-/// no-op. The window is capped at 30 days / 500 messages; the
-/// explicit 3-month import covers first setup.
+/// no-op. The window floors at 30 days; the explicit 3-month
+/// import covers first setup.
+///
+/// Audit L-02: there is no total message cap (the old 500-message
+/// budget let >500 personal SMS hide a newer bank SMS forever,
+/// because personal messages store no inbox item to advance the
+/// start point). Pages of
+/// [SmsImportService.pageSize] run until a short/empty page, and
+/// a persisted watermark (newest scanned receivedAt, personal
+/// messages included) advances after each successfully processed
+/// page, so the next scan starts at watermark - 2 days instead
+/// of re-walking the same personal messages. A page that fails
+/// to process leaves the watermark before it, so it is retried.
 Future<SmsDrainResult> catchUpSms(
   LocketDatabase db,
   SmsInboxProvider provider, {
   DateTime? now,
 }) async {
   final at = (now ?? DateTime.now()).toUtc();
-  final latest =
-      await (db.select(db.smsInboxItems)
-            ..orderBy([(t) => OrderingTerm.desc(t.receivedAt)])
-            ..limit(1))
-          .getSingleOrNull();
-  var since = latest == null
-      ? at.subtract(const Duration(days: 7))
-      : latest.receivedAt.toUtc().subtract(const Duration(days: 2));
+  final watermarkRow = await (db.select(
+    db.appMeta,
+  )..where((t) => t.key.equals(smsScanWatermarkKey))).getSingleOrNull();
+  final watermark = watermarkRow == null
+      ? null
+      : DateTime.tryParse(watermarkRow.value)?.toUtc();
+  DateTime since;
+  if (watermark != null) {
+    since = watermark.subtract(const Duration(days: 2));
+  } else {
+    final latest =
+        await (db.select(db.smsInboxItems)
+              ..orderBy([(t) => OrderingTerm.desc(t.receivedAt)])
+              ..limit(1))
+            .getSingleOrNull();
+    since = latest == null
+        ? at.subtract(const Duration(days: 7))
+        : latest.receivedAt.toUtc().subtract(const Duration(days: 2));
+  }
   final floor = at.subtract(const Duration(days: 30));
   if (since.isBefore(floor)) since = floor;
 
@@ -320,9 +347,9 @@ Future<SmsDrainResult> catchUpSms(
   var pending = 0, ignored = 0, duplicates = 0, recorded = 0;
   var rejected = 0, unparsed = 0, newSenders = 0;
   var offset = 0;
-  var examined = 0;
+  var scannedThrough = watermark;
   final seen = <String>{};
-  while (examined < 500) {
+  while (true) {
     final page = await provider.fetchPage(
       since: since,
       offset: offset,
@@ -340,20 +367,41 @@ Future<SmsDrainResult> catchUpSms(
               '|${sms.body}',
             ))
           sms,
-    ].take(500 - examined).toList();
+    ];
     if (inWindow.isEmpty) break;
-    examined += inWindow.length;
-    if (inWindow.isNotEmpty) {
-      final drained = await processor.process(inWindow);
-      pending += drained.pendingReview;
-      ignored += drained.ignored;
-      duplicates += drained.duplicates;
-      recorded += drained.recorded;
-      rejected += drained.rejected;
-      unparsed += drained.unparsed;
-      newSenders += drained.newPendingSenders;
+    final drained = await processor.process(inWindow);
+    pending += drained.pendingReview;
+    ignored += drained.ignored;
+    duplicates += drained.duplicates;
+    recorded += drained.recorded;
+    rejected += drained.rejected;
+    unparsed += drained.unparsed;
+    newSenders += drained.newPendingSenders;
+    // Only after this page processed successfully (L-02).
+    for (final sms in inWindow) {
+      var received = sms.receivedAt.toUtc();
+      // A future-dated message must not push the watermark past
+      // now and skip the intervening window on the next scan.
+      if (received.isAfter(at)) received = at;
+      if (scannedThrough == null || received.isAfter(scannedThrough)) {
+        scannedThrough = received;
+      }
+    }
+    if (scannedThrough != null &&
+        (watermark == null || scannedThrough.isAfter(watermark))) {
+      await db
+          .into(db.appMeta)
+          .insertOnConflictUpdate(
+            AppMetaCompanion.insert(
+              key: smsScanWatermarkKey,
+              value: scannedThrough.toIso8601String(),
+              updatedAt: DateTime.now().toUtc(),
+            ),
+          );
     }
     if (page.length != SmsImportService.pageSize) break;
+    // Yield so the UI keeps breathing between pages.
+    await Future<void>.delayed(Duration.zero);
   }
   return SmsDrainResult(
     pendingReview: pending,

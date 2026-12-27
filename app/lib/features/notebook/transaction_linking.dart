@@ -162,13 +162,27 @@ class TransactionLinkingService {
               (t) => t.deletedAt.isNull() & t.linkedTransactionId.isNotNull(),
             ))
             .get();
+    // Audit L-09 legacy orphans: payments of a deleted
+    // obligation (from before payments died with it) do not
+    // count as a link, so the transaction can be suggested and
+    // linked again.
+    final liveObligations = {
+      for (final row in await (db.select(
+        db.obligations,
+      )..where((t) => t.deletedAt.isNull())).get())
+        row.id,
+    };
+    final livePayments = [
+      for (final payment in payments)
+        if (liveObligations.contains(payment.obligationId)) payment,
+    ];
     final reminders =
         await (db.select(db.reminders)..where(
               (t) => t.deletedAt.isNull() & t.linkedTransactionId.isNotNull(),
             ))
             .get();
     return {
-      for (final p in payments) p.linkedTransactionId!,
+      for (final p in livePayments) p.linkedTransactionId!,
       for (final r in reminders) r.linkedTransactionId!,
     };
   }
@@ -378,9 +392,36 @@ class TransactionLinkingService {
     }
   }
 
-  /// Owner dismissed this pair; never suggest it again.
-  Future<void> reject(LinkSuggestion suggestion) async {
+  /// Remembers a transaction/target pair as not-to-suggest.
+  /// Resurrects a soft-deleted rejection row instead of letting
+  /// insertOrIgnore silently keep it deleted (unique key).
+  Future<void> _rememberRejection(
+    String transactionId,
+    LinkTargetKind kind,
+    String targetId,
+  ) async {
     final now = _clock();
+    final existing =
+        await (db.select(db.linkRejections)..where(
+              (t) =>
+                  t.transactionId.equals(transactionId) &
+                  t.targetKind.equals(kind.name) &
+                  t.targetId.equals(targetId),
+            ))
+            .getSingleOrNull();
+    if (existing != null) {
+      if (existing.deletedAt != null) {
+        await (db.update(
+          db.linkRejections,
+        )..where((t) => t.id.equals(existing.id))).write(
+          LinkRejectionsCompanion(
+            deletedAt: const Value(null),
+            updatedAt: Value(now),
+          ),
+        );
+      }
+      return;
+    }
     await db
         .into(db.linkRejections)
         .insert(
@@ -388,29 +429,40 @@ class TransactionLinkingService {
             id: _newId(),
             createdAt: now,
             updatedAt: now,
-            transactionId: suggestion.tx.id,
-            targetKind: suggestion.kind.name,
-            targetId: suggestion.targetId,
+            transactionId: transactionId,
+            targetKind: kind.name,
+            targetId: targetId,
           ),
           mode: InsertMode.insertOrIgnore,
         );
+  }
+
+  /// Owner dismissed this pair; never suggest it again.
+  Future<void> reject(LinkSuggestion suggestion) async {
+    await _rememberRejection(
+      suggestion.tx.id,
+      suggestion.kind,
+      suggestion.targetId,
+    );
     await refreshBadge();
   }
 
   /// What this transaction is linked to, if anything.
   Future<LinkedTarget> linkedTarget(String transactionId) async {
-    final payment =
+    final payments =
         await (db.select(db.obligationPayments)..where(
               (t) =>
                   t.linkedTransactionId.equals(transactionId) &
                   t.deletedAt.isNull(),
             ))
-            .getSingleOrNull();
-    if (payment != null) {
-      return LinkedTarget(
-        obligation: await _obligations.get(payment.obligationId),
-        payment: payment,
-      );
+            .get();
+    for (final payment in payments) {
+      // Audit L-09: skip orphan payments of deleted obligations;
+      // a later live link for the same transaction wins.
+      final obligation = await _obligations.get(payment.obligationId);
+      if (obligation != null) {
+        return LinkedTarget(obligation: obligation, payment: payment);
+      }
     }
     final reminderRow =
         await (db.select(db.reminders)..where(
@@ -471,38 +523,8 @@ class TransactionLinkingService {
     );
   }
 
-  Future<void> _unstampTransaction(String transactionId) async {
-    final tx = await (db.select(
-      db.bankTransactions,
-    )..where((t) => t.id.equals(transactionId))).getSingleOrNull();
-    if (tx == null) return;
-    final clearCategory = tx.categorySource == 'link';
-    final clearReason =
-        tx.reason != null && _linkReasonPrefixes.any(tx.reason!.startsWith);
-    if (!clearCategory && !clearReason) return;
-    await (db.update(
-      db.bankTransactions,
-    )..where((t) => t.id.equals(transactionId))).write(
-      BankTransactionsCompanion(
-        categoryId: clearCategory ? const Value(null) : const Value.absent(),
-        categorySource: clearCategory
-            ? const Value(null)
-            : const Value.absent(),
-        reason: clearReason ? const Value(null) : const Value.absent(),
-        updatedAt: Value(_clock()),
-      ),
-    );
-  }
-
-  static const _linkReasonPrefixes = [
-    'پرداخت قسط «',
-    'دریافت قسط «',
-    'تسویه بدهی «',
-    'دریافت طلب «',
-    'پرداخت چک «',
-    'وصول چک «',
-    'پرداخت «',
-  ];
+  Future<void> _unstampTransaction(String transactionId) =>
+      unstampLinkedTransaction(db, transactionId, now: _clock());
 
   /// Owner confirmed (suggestion tap or manual pick): link
   /// [transactionId] to an open obligation. Records a bank
@@ -591,6 +613,19 @@ class TransactionLinkingService {
     if (entry.isDone) throw StateError('reminder is already done');
     if ((await linkedTarget(transactionId)).isLinked) {
       throw StateError('transaction is already linked');
+    }
+    // Audit L-28: a repeating reminder holds only its latest
+    // linked transaction, so overwriting it would free the
+    // previous occurrence's transaction to be suggested again
+    // for this reminder. Remember that pair as rejected first
+    // (no schema change; a link-history table is the full fix).
+    final previousTxId = entry.reminder.linkedTransactionId;
+    if (previousTxId != null && previousTxId != transactionId) {
+      await _rememberRejection(
+        previousTxId,
+        LinkTargetKind.reminder,
+        reminderId,
+      );
     }
     await (db.update(
       db.reminders,

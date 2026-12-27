@@ -1047,8 +1047,11 @@ class _TransactionDetailState extends State<_TransactionDetail> {
                       ): () =>
                           _editCategory(category),
                     },
+                    // Audit R-096 L-13: long-press lives on the
+                    // chip's pressable, so F2/context-menu (and
+                    // right-click via onSecondaryTap below) reach
+                    // the same edit action as touch long-press.
                     child: GestureDetector(
-                      onLongPress: () => _editCategory(category),
                       onSecondaryTap: () => _editCategory(category),
                       child: KeyedSubtree(
                         key: _chipKeys.putIfAbsent(category.id, GlobalKey.new),
@@ -1056,6 +1059,7 @@ class _TransactionDetailState extends State<_TransactionDetail> {
                           label: category.name,
                           selected: _tx.categoryId == category.id,
                           onTap: _busy ? null : () => _pickCategory(category),
+                          onLongPress: () => _editCategory(category),
                         ),
                       ),
                     ),

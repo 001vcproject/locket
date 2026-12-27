@@ -56,7 +56,17 @@ class SettingsPersistence {
     'sms_tracking': _bool(smsTrackingSetting),
     'auto_sync': _bool(autoSyncSetting),
     'wifi_only': _bool(wifiOnlySetting),
-    'offline_simulation': _bool(offlineSimulationSetting),
+    // L-20: offline simulation is a developer test tool, not a
+    // user setting. It is no longer shown in settings and a
+    // stored true from when it was shown is forced back to
+    // false on load (see _loadFromDb), so nobody stays stuck
+    // "offline" with no visible switch to turn it off.
+    'offline_simulation': _Setting(
+      notifier: offlineSimulationSetting,
+      mirrored: false,
+      encode: () => offlineSimulationSetting.value.toString(),
+      apply: (_) => offlineSimulationSetting.value = false,
+    ),
     'clipboard_clear': _Setting(
       notifier: clipboardClearSetting,
       mirrored: false,
@@ -162,6 +172,11 @@ class SettingsPersistence {
       }
     } finally {
       _applying = false;
+    }
+    // L-20: clear a stored offline-simulation true left over
+    // from when the toggle was visible in user settings.
+    if (stored['offline_simulation'] == 'true') {
+      await _writeDb('offline_simulation', 'false');
     }
     if (seedMissing) {
       for (final entry in _settings.entries) {

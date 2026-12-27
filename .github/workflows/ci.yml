@@ -29,3 +29,74 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter analyze
           flutter test
+
+  # Audit R-096 L-33: PRs also prove the Android (Kotlin) side
+  # compiles; analyze/test alone never builds it.
+  android-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+          cache: true
+      - name: Build debug APK (arm64)
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --debug --target-platform android-arm64
+
+  # Audit R-096 L-33: migrations apply cleanly, in order, on a
+  # plain Postgres with minimal Supabase stubs (auth schema,
+  # roles, pgcrypto). This is a syntax/apply check only; RLS
+  # behaviour is covered by supabase/tests/rls_test.py.
+  sql-migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply migrations on stubbed Supabase schema
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon;
+          create role authenticated;
+          create role service_role;
+          create schema auth;
+          create schema extensions;
+          create extension if not exists pgcrypto with schema extensions;
+          create table auth.users (
+            id uuid primary key,
+            email text,
+            raw_user_meta_data jsonb not null default '{}'::jsonb
+          );
+          create function auth.uid() returns uuid
+            language sql stable as $$ select null::uuid $$;
+          create function auth.jwt() returns jsonb
+            language sql stable as $$ select '{}'::jsonb $$;
+          SQL
+          for f in supabase/migrations/*.sql; do
+            echo "== $f"
+            psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f "$f"
+          done

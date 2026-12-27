@@ -100,13 +100,27 @@ class _FakeServer {
     if (uri.path == '/rest/v1/sync_records' && method == 'GET') {
       final filter = uri.queryParameters['server_updated_at'];
       final since = filter?.substring(3);
+      // Audit L-22 keyset filter:
+      // or=(server_updated_at.gt."X",and(server_updated_at.eq."X",id.gt."Y"))
+      final orFilter = uri.queryParameters['or'];
+      final keyset = orFilter == null
+          ? null
+          : RegExp(
+              r'server_updated_at\.gt\."([^"]+)".*id\.gt\."([^"]+)"',
+            ).firstMatch(orFilter);
       final rows =
           records.values
-              .where(
-                (r) =>
-                    since == null ||
-                    (r['server_updated_at']! as String).compareTo(since) > 0,
-              )
+              .where((r) {
+                final stamp = r['server_updated_at']! as String;
+                if (keyset != null) {
+                  final cursorStamp = keyset.group(1)!;
+                  final cursorId = keyset.group(2)!;
+                  return stamp.compareTo(cursorStamp) > 0 ||
+                      (stamp == cursorStamp &&
+                          (r['id']! as String).compareTo(cursorId) > 0);
+                }
+                return since == null || stamp.compareTo(since) > 0;
+              })
               .toList()
             ..sort((a, b) {
               final byStamp = (a['server_updated_at']! as String).compareTo(

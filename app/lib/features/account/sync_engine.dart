@@ -181,6 +181,7 @@ class SyncEngine {
     this.onApplied,
     this.enableRealtime = true,
     DeviceService? devices,
+    @visibleForTesting this.pullPageSize = _defaultPullPageSize,
   }) : _connectivity = connectivity ?? _platformConnectivity,
        _clock = clock ?? (() => DateTime.now().toUtc()),
        _devicesOverride = devices;
@@ -195,12 +196,16 @@ class SyncEngine {
   /// settings and reminder schedules refresh in the shell).
   final Future<void> Function()? onApplied;
   final bool enableRealtime;
+
+  /// Records per pull page. Injectable only so tests can page
+  /// with a handful of records instead of 500 (L-22).
+  final int pullPageSize;
   final DeviceService? _devicesOverride;
   late final DeviceService _devices =
       _devicesOverride ?? DeviceService(auth: _auth, database: _db);
 
   static const _batchSize = 100;
-  static const _pullPageSize = 500;
+  static const _defaultPullPageSize = 500;
 
   /// One run at a time across every engine instance (shell
   /// periodic/realtime + account-page manual): concurrent runs
@@ -228,6 +233,36 @@ class SyncEngine {
     'bank_transactions': {'chain_seq'},
   };
 
+  /// L-20: device-local settings. These describe this device
+  /// (its SMS permission, network, screen and accessibility
+  /// choices, and a developer test switch), so they must never
+  /// travel to another device: changing text size on Windows
+  /// must not change the phone. They are excluded from scan
+  /// (never queued) and from apply (a row another build already
+  /// uploaded is ignored, not deleted server-side), with no
+  /// schema change. Other settings still sync as before.
+  static const localOnlySettingKeys = <String>{
+    'sms_tracking',
+    'wifi_only',
+    'auto_sync',
+    'text_scale_percent',
+    'reduce_motion',
+    'offline_simulation',
+  };
+
+  static bool _isLocalOnlySetting(
+    String collection,
+    String id, [
+    Map<String, Object?>? row,
+  ]) {
+    if (collection != 'app_settings') return false;
+    final key = row?['setting_key'];
+    if (key is String) return localOnlySettingKeys.contains(key);
+    // Tombstones carry only the deterministic row id.
+    return id.startsWith('setting:') &&
+        localOnlySettingKeys.contains(id.substring('setting:'.length));
+  }
+
   static Map<String, Object?> _stripDerived(
     String collection,
     Map<String, Object?> row,
@@ -251,6 +286,47 @@ class SyncEngine {
   Timer? _periodic;
   Timer? _retry;
   Timer? _debounce;
+
+  // L-23 dirty-flag scan: the periodic run used to SELECT *
+  // every syncable table and hash every row every minute, even
+  // idle. Now a tableUpdates watch marks the engine dirty on
+  // any local write to a syncable table, and an idle run reuses
+  // the last scan's queue instead of rescanning. Safety nets,
+  // because not every write fires tableUpdates (backup restore
+  // and this engine's own apply use custom SQL): the first scan
+  // of an engine is always full, a manual sync always scans
+  // full, and a full rescan happens at least every
+  // _fullScanInterval even when nothing marked dirty -- so a
+  // missed signal delays detection by minutes, never loses it.
+  static const _fullScanInterval = Duration(minutes: 15);
+  bool _dirty = true;
+  List<_Change>? _cachedChanges;
+  DateTime? _lastFullScanAt;
+  StreamSubscription<Set<TableUpdate>>? _dirtyWatch;
+  int _fullScanCount = 0;
+
+  /// Full scans performed by this engine (L-23 test hook: an
+  /// idle run must not increase it).
+  @visibleForTesting
+  int get debugFullScanCount => _fullScanCount;
+
+  void _ensureDirtyWatch() {
+    if (_dirtyWatch != null) return;
+    try {
+      _dirtyWatch = _db
+          .tableUpdates(
+            TableUpdateQuery.onAllTables([
+              for (final table in _db.allTables)
+                if (syncCollections.contains(table.actualTableName)) table,
+            ]),
+          )
+          .listen((_) => _dirty = true, onError: (_) => _dirty = true);
+    } catch (_) {
+      // No watch: every run simply rescans (the old behavior).
+      _dirty = true;
+    }
+  }
+
   int _failures = 0;
   SyncRealtime? _realtime;
   String? _realtimeUserId;
@@ -259,6 +335,7 @@ class SyncEngine {
   /// minute, and a realtime subscription once signed in.
   void start() {
     _live.add(this);
+    _ensureDirtyWatch();
     if (_started) return;
     _started = true;
     _periodic = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -289,6 +366,8 @@ class SyncEngine {
 
   void stop() {
     _live.remove(this);
+    _dirtyWatch?.cancel();
+    _dirtyWatch = null;
     _generation++;
     _started = false;
     _periodic?.cancel();
@@ -319,6 +398,7 @@ class SyncEngine {
 
   Future<SyncRunResult> syncNow({bool manual = false}) async {
     _live.add(this);
+    _ensureDirtyWatch();
     if (!manual && !autoSyncSetting.value) {
       return const SyncRunResult(phase: SyncPhase.idle);
     }
@@ -344,8 +424,11 @@ class SyncEngine {
 
   Future<SyncRunResult> _run({required bool manual}) async {
     // Queue first: offline edits must be recorded even when the
-    // network, session or key is unavailable right now.
-    var changes = await _scanAndQueue();
+    // network, session or key is unavailable right now. A
+    // manual sync always scans full (L-23): the owner pressed
+    // the button, and writes that bypass tableUpdates (backup
+    // restore) are picked up here at the latest.
+    var changes = await _scanAndQueue(force: manual);
     _setStatus(pendingCount: changes.length);
 
     if (!_auth.isConfigured) {
@@ -377,7 +460,7 @@ class SyncEngine {
       // switch): the pre-bind scan's queue rows are gone, so
       // re-queue before pushing or a failed push loses the
       // offline queue record (step 10.2 scan reduction).
-      changes = await _scanAndQueue();
+      changes = await _scanAndQueue(force: true);
     }
     final dataKey = await _keys.cachedKey(session.userId);
     // Step 8.5: register this device for the session and check
@@ -419,13 +502,20 @@ class SyncEngine {
       // old code scanned three times and hashed every row each
       // time, every minute, even when idle.
       final fresh = (applied > 0 || _repairQueued)
-          ? await _scanAndQueue()
+          ? await _scanAndQueue(force: true)
           : changes;
       final pushed = await _push(session, dataKey, fresh);
+      if (pushed > 0) {
+        // The cached queue no longer describes pending work;
+        // the next run rescans once and then goes idle (L-23).
+        _dirty = true;
+      }
       if (pushed > 0) _lastPushAt = _clock();
       if (pushed > 0 && generation == _generation) {
         // Catch anything another device pushed while we did.
-        applied += await _pull(session, dataKey);
+        final more = await _pull(session, dataKey);
+        if (more > 0) _dirty = true;
+        applied += more;
       }
       final pending = fresh.length - pushed;
       _failures = 0;
@@ -596,9 +686,17 @@ class SyncEngine {
     // newer row is the previous account's own data.
     final seedStamp = DateTime.utc(2021).millisecondsSinceEpoch ~/ 1000;
     for (final table in ['tx_categories', 'app_settings']) {
+      // L-20: device-local settings are this device's own, not
+      // the previous account's data, so they never block a
+      // switch (their stamps move whenever the owner toggles
+      // e.g. Wi-Fi-only on this device).
+      final localKeys = localOnlySettingKeys.map((k) => "'$k'").join(', ');
       final rows = await _db
           .customSelect(
-            'SELECT 1 FROM "$table" WHERE updated_at > ? LIMIT 1;',
+            table == 'app_settings'
+                ? 'SELECT 1 FROM "$table" WHERE updated_at > ? '
+                      'AND setting_key NOT IN ($localKeys) LIMIT 1;'
+                : 'SELECT 1 FROM "$table" WHERE updated_at > ? LIMIT 1;',
             variables: [Variable<int>(seedStamp)],
           )
           .get();
@@ -625,6 +723,7 @@ class SyncEngine {
         await _db.customStatement('DELETE FROM sms_inbox_items;');
       });
     }
+    _dirty = true;
     await _keys.clearOtherCachedKeys(keepUserId: session.userId);
     await _bindAccount(session.userId);
     await syncNow(manual: true);
@@ -670,7 +769,38 @@ class SyncEngine {
 
   /// Diff live tables against the shadow, persist the result as
   /// the offline queue, and return the pending changes.
-  Future<List<_Change>> _scanAndQueue() async {
+  ///
+  /// L-23: unless [force], an engine with no local writes since
+  /// its last full scan (and a recent one) returns the cached
+  /// queue without touching the tables -- the idle periodic run
+  /// no longer reads and hashes every row every minute.
+  Future<List<_Change>> _scanAndQueue({bool force = false}) async {
+    final cached = _cachedChanges;
+    final lastFull = _lastFullScanAt;
+    if (!force &&
+        !_dirty &&
+        cached != null &&
+        lastFull != null &&
+        _clock().difference(lastFull) < _fullScanInterval) {
+      return List.of(cached);
+    }
+    // Clear before scanning: a write landing mid-scan fires the
+    // watch and re-dirties, so it is caught by the next run
+    // instead of being silently folded into this scan's cache.
+    _dirty = false;
+    _fullScanCount++;
+    try {
+      final changes = await _fullScanAndQueue();
+      _cachedChanges = changes;
+      _lastFullScanAt = _clock();
+      return List.of(changes);
+    } catch (_) {
+      _dirty = true;
+      rethrow;
+    }
+  }
+
+  Future<List<_Change>> _fullScanAndQueue() async {
     final columns = await _tableColumns();
     final shadow = await _shadow();
     final changes = <_Change>[];
@@ -687,6 +817,10 @@ class SyncEngine {
         if (id is! String) continue;
         final key = '$collection/$id';
         seen.add(key);
+        // L-20: device-local settings are never queued. They
+        // still count as seen so a stale shadow row for one is
+        // not mistaken for a hard delete below.
+        if (_isLocalOnlySetting(collection, id, map)) continue;
         final hash = _payloadHash(map);
         final known = shadow[key];
         if (known != null && known.hash == hash) continue;
@@ -714,6 +848,9 @@ class SyncEngine {
       final slash = entry.key.indexOf('/');
       final collection = entry.key.substring(0, slash);
       final id = entry.key.substring(slash + 1);
+      // L-20: a vanished device-local setting is not a delete
+      // to propagate; its stale shadow row is simply ignored.
+      if (_isLocalOnlySetting(collection, id)) continue;
       final payload = <String, Object?>{
         'v': 1,
         'schema': _db.schemaVersion,
@@ -809,6 +946,27 @@ class SyncEngine {
         '${hex(10, 16)}';
   }
 
+  /// L-21: a 401/403 from sync_records is not by itself proof
+  /// this device was revoked -- grant, policy and quota errors
+  /// (migration 4 raises sync_quota_exceeded, errcode 54000)
+  /// can produce the same statuses, and treating them as
+  /// revocation cleared the cached key and signed the owner
+  /// out. Revocation is concluded only when this session's
+  /// device row actually reads back revoked; otherwise the
+  /// failure is a plain server error and the session survives.
+  Future<AuthFailure> _failureForStatus(
+    AuthSession session,
+    int statusCode,
+  ) async {
+    if (statusCode == 401 || statusCode == 403) {
+      if (await _devices.isCurrentRevoked(session)) {
+        return AuthFailure.deviceRevoked;
+      }
+      return AuthFailure.unknown;
+    }
+    return AuthFailure.unknown;
+  }
+
   // ------------------------------------------------------------------
   // Push
 
@@ -869,12 +1027,8 @@ class SyncEngine {
       );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await _noteQueueFailure(sent);
-        // 401/403 after registration passed means the device was
-        // revoked (or the session died) mid-run: RLS refused.
         throw AuthException(
-          response.statusCode == 401 || response.statusCode == 403
-              ? AuthFailure.deviceRevoked
-              : AuthFailure.unknown,
+          await _failureForStatus(session, response.statusCode),
         );
       }
       await _db.transaction(() async {
@@ -913,18 +1067,90 @@ class SyncEngine {
   // ------------------------------------------------------------------
   // Pull + apply
 
+  /// Quarantined server record ids for [userId] (L-06): records
+  /// whose payload could not be decrypted/validated. Their ids
+  /// are kept locally so each pull retries exactly those rows
+  /// (e.g. after the sending device re-pushes a fixed copy),
+  /// instead of the watermark forgetting them forever.
+  Future<List<String>> _quarantine(String userId) async {
+    final raw = await _getMeta('sync.quarantine.$userId');
+    if (raw == null) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return [
+          for (final id in decoded)
+            if (id is String) id,
+        ];
+      }
+    } on FormatException {
+      // Corrupt meta: start clean rather than wedge pull.
+    }
+    return [];
+  }
+
+  Future<void> _saveQuarantine(String userId, List<String> ids) async {
+    // Bounded: a flood of corrupt records must not grow local
+    // meta without limit. Oldest entries drop first.
+    final kept = ids.length > 200 ? ids.sublist(ids.length - 200) : ids;
+    await _setMeta('sync.quarantine.$userId', jsonEncode(kept));
+  }
+
   Future<int> _pull(AuthSession session, SyncDataKey dataKey) async {
     final watermarkKey = 'sync.watermark.${session.userId}';
     var watermark = await _getMeta(watermarkKey);
     var applied = 0;
     var unreadable = 0;
-    // Step 8.6: offset paging over a fixed lower bound. The old
-    // watermark-only paging refetched the same first page forever
-    // when 500+ rows shared the 2-second overlap window (typical
-    // on first sync). New rows land at the end (server stamp =
-    // now), so offsets stay stable for the rows already seen;
-    // anything updated mid-pull is caught by the next pull via
-    // the overlap.
+    final quarantine = await _quarantine(session.userId);
+    var quarantineDirty = false;
+
+    Future<void> persistProgress() async {
+      if (watermark != null) await _setMeta(watermarkKey, watermark);
+      if (quarantineDirty) {
+        await _saveQuarantine(session.userId, quarantine);
+        quarantineDirty = false;
+      }
+    }
+
+    // L-06: retry quarantined records first. One that now
+    // applies (or is gone / superseded) leaves the list; one
+    // that is still unreadable stays for the next pull; a
+    // transient failure aborts the pull for backoff, exactly
+    // like a transient failure in the main loop below.
+    for (final id in List.of(quarantine)) {
+      final response = await _auth.rest(
+        'GET',
+        '/rest/v1/sync_records?select=collection,id,ciphertext,'
+            'client_updated_at,deleted_at,version,server_updated_at'
+            '&id=eq.${Uri.encodeComponent(id)}',
+        session,
+      );
+      if (response.statusCode != 200) {
+        throw AuthException(
+          await _failureForStatus(session, response.statusCode),
+        );
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! List || decoded.isEmpty || decoded.first is! Map) {
+        quarantine.remove(id);
+        quarantineDirty = true;
+        continue;
+      }
+      try {
+        if (await _applyRemote(session, dataKey, decoded.first as Map)) {
+          applied++;
+        }
+        quarantine.remove(id);
+        quarantineDirty = true;
+      } on SyncCryptoException {
+        unreadable++;
+      } on FormatException {
+        unreadable++;
+      } on _UnsupportedRecord {
+        unreadable++;
+      }
+    }
+
     var parsedWatermark = watermark == null
         ? null
         : DateTime.tryParse(watermark)?.toUtc();
@@ -934,28 +1160,48 @@ class SyncEngine {
       parsedWatermark = null;
       watermark = null;
     }
+    // Two-second overlap behind the watermark, so a record
+    // committed late with a stamp at/just before it is re-read
+    // (apply is idempotent via the shadow hash).
     final since = parsedWatermark
         ?.subtract(const Duration(seconds: 2))
         .toUtc()
         .toIso8601String();
-    final filter = since == null
-        ? ''
-        : '&server_updated_at=gt.${Uri.encodeComponent(since)}';
-    var offset = 0;
+
+    // L-22 keyset paging on (server_updated_at, id) instead of
+    // offset: if a row already seen is updated mid-pull it
+    // moves to the end, offset paging then shifts and silently
+    // skips an unseen row, and the watermark passes it. A
+    // keyset cursor only ever advances over rows actually
+    // returned, in order, so unseen rows cannot be skipped and
+    // more than a page of equal timestamps still pages through
+    // by id.
+    String? cursorStamp;
+    String? cursorId;
     while (true) {
+      final String filter;
+      if (cursorStamp != null && cursorId != null) {
+        final or =
+            '(server_updated_at.gt."$cursorStamp",'
+            'and(server_updated_at.eq."$cursorStamp",id.gt."$cursorId"))';
+        filter = '&or=${Uri.encodeComponent(or)}';
+      } else if (since != null) {
+        filter = '&server_updated_at=gte.${Uri.encodeComponent(since)}';
+      } else {
+        filter = '';
+      }
       final response = await _auth.rest(
         'GET',
         '/rest/v1/sync_records?select=collection,id,ciphertext,'
             'client_updated_at,deleted_at,version,server_updated_at'
             '&order=server_updated_at.asc,id.asc'
-            '&limit=$_pullPageSize&offset=$offset$filter',
+            '&limit=$pullPageSize$filter',
         session,
       );
       if (response.statusCode != 200) {
+        await persistProgress();
         throw AuthException(
-          response.statusCode == 401 || response.statusCode == 403
-              ? AuthFailure.deviceRevoked
-              : AuthFailure.unknown,
+          await _failureForStatus(session, response.statusCode),
         );
       }
       final decoded = jsonDecode(response.body);
@@ -965,20 +1211,53 @@ class SyncEngine {
           unreadable++;
           continue;
         }
-        // Step 8.6 quarantine: one corrupt/tampered/future-format
-        // record is skipped and counted; it must never wedge
-        // every later pull and push behind it.
         try {
           if (await _applyRemote(session, dataKey, raw)) applied++;
         } on _UnsupportedRecord {
+          // Written by a newer app: stop without advancing the
+          // watermark past it, so an upgrade re-pulls it
+          // (phase-8 audit).
           unreadable++;
-          // Do not advance the watermark past this record.
-          if (watermark != null) await _setMeta(watermarkKey, watermark);
+          await persistProgress();
           _runUnreadable += unreadable;
           _setStatus(unreadableCount: _runUnreadable);
           return applied;
-        } catch (_) {
+        } on SyncCryptoException {
+          // L-06 quarantine: a corrupt/tampered record is
+          // skipped and remembered for retry; it must never
+          // wedge every later record behind it.
           unreadable++;
+          final id = raw['id'];
+          if (id is String && !quarantine.contains(id)) {
+            quarantine.add(id);
+            quarantineDirty = true;
+          }
+        } on FormatException {
+          unreadable++;
+          final id = raw['id'];
+          if (id is String && !quarantine.contains(id)) {
+            quarantine.add(id);
+            quarantineDirty = true;
+          }
+        } catch (_) {
+          // L-06: anything else (database closing on lock, disk
+          // full, a unique conflict) is transient until proven
+          // otherwise. The watermark stays before this record
+          // (only earlier records were folded into it, and the
+          // overlap window re-reads them idempotently) and the
+          // error propagates so the run backs off and retries,
+          // instead of the record being skipped forever and the
+          // devices silently diverging.
+          try {
+            await persistProgress();
+          } catch (_) {
+            // The same failure may block the meta write; the
+            // next pull then simply re-reads from the older
+            // watermark, which is still correct.
+          }
+          _runUnreadable += unreadable;
+          _setStatus(unreadableCount: _runUnreadable);
+          rethrow;
         }
         final stamp = raw['server_updated_at'];
         if (stamp is String &&
@@ -986,10 +1265,19 @@ class SyncEngine {
           watermark = stamp;
         }
       }
-      offset += decoded.length;
-      if (decoded.length < _pullPageSize) break;
+      if (decoded.length < pullPageSize) break;
+      final last = decoded.last;
+      final lastStamp = last is Map ? last['server_updated_at'] : null;
+      final lastId = last is Map ? last['id'] : null;
+      if (lastStamp is! String || lastId is! String) break;
+      if (lastStamp == cursorStamp && lastId == cursorId) break;
+      cursorStamp = lastStamp;
+      cursorId = lastId;
+      // Persist per page: a crash mid-pull resumes near here,
+      // and the overlap makes re-reading the seam harmless.
+      await persistProgress();
     }
-    if (watermark != null) await _setMeta(watermarkKey, watermark);
+    await persistProgress();
     _runUnreadable += unreadable;
     _setStatus(unreadableCount: _runUnreadable);
     return applied;
@@ -1059,6 +1347,16 @@ class SyncEngine {
       return false;
     }
     if (serverId(session.userId, collection, localId) != id) return false;
+    // L-20: device-local settings never apply from another
+    // device. Rows an older build already uploaded stay on the
+    // server untouched; they are simply ignored here.
+    if (_isLocalOnlySetting(
+      collection,
+      localId,
+      rowMap is Map ? rowMap.cast<String, Object?>() : null,
+    )) {
+      return false;
+    }
     final remoteHash = rowMap is Map
         ? _payloadHash(
             _stripDerived(collection, rowMap.cast<String, Object?>()),

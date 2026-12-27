@@ -51,6 +51,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   List<TxRow> _recent = const [];
   List<LinkSuggestion> _linkSuggestions = const [];
   bool _loaded = false;
+  bool _failed = false;
   final _linkKey = GlobalKey();
 
   @override
@@ -65,6 +66,20 @@ class _NotificationsPageState extends State<NotificationsPage> {
       setState(() => _loaded = true);
       return;
     }
+    try {
+      await _loadInner(db);
+    } catch (_) {
+      // Audit R-096 L-30: retry state, not endless skeleton.
+      if (mounted) {
+        setState(() {
+          _loaded = true;
+          _failed = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInner(LocketDatabase db) async {
     final review = await SenderApprovalService(db).review();
     final discrepancies = await ReconciliationService(db).review();
     final recent = await TransactionsService(db)
@@ -98,6 +113,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
       ];
       _linkSuggestions = linkSuggestions;
       _loaded = true;
+      _failed = false;
     });
   }
 
@@ -184,6 +200,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 const SizedBox(height: SadafSpace.s4),
                 if (!_loaded)
                   const SadafSkeleton(bars: 5, barHeight: 72)
+                else if (_failed)
+                  SadafErrorState(
+                    onRetry: () {
+                      setState(() {
+                        _loaded = false;
+                        _failed = false;
+                      });
+                      _load();
+                    },
+                  )
                 else if (empty)
                   const SadafEmptyState(
                     icon: Icons.notifications_none_outlined,

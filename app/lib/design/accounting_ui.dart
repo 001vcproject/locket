@@ -90,23 +90,20 @@ class SadafSectionTitle extends StatelessWidget {
           ),
         ),
         if (actionLabel != null)
-          Semantics(
-            button: true,
-            label: actionLabel,
-            child: GestureDetector(
-              onTap: onAction,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: SadafSpace.s2,
-                  vertical: SadafSpace.s1,
-                ),
-                child: Text(
-                  actionLabel!,
-                  style: sadafText(
-                    SadafType.sm,
-                    FontWeight.w700,
-                    SadafColor.accentText,
-                  ),
+          SadafTapTarget(
+            onTap: onAction,
+            semanticLabel: actionLabel,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: SadafSpace.s2,
+                vertical: SadafSpace.s1,
+              ),
+              child: Text(
+                actionLabel!,
+                style: sadafText(
+                  SadafType.sm,
+                  FontWeight.w700,
+                  SadafColor.accentText,
                 ),
               ),
             ),

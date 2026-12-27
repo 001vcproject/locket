@@ -616,10 +616,18 @@ class _VaultPageState extends State<VaultPage> {
       separatorBuilder: (_, _) => const SizedBox(width: 12),
       itemBuilder: (context, i) {
         final e = codes[i];
+        // Audit L-14: the single semantics label carries the code
+        // digit by digit in Persian (child semantics excluded).
+        const fa = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+        final spoken = totpAt(e.totpConfig!, _freshNow)
+            .code
+            .split('')
+            .map((c) => int.tryParse(c) == null ? c : fa[int.parse(c)])
+            .join(' ');
         return SizedBox(
           width: 196,
           child: SadafPressable(
-            semanticLabel: 'کپی کد یک‌بارمصرف ${e.item.title}',
+            semanticLabel: 'کپی کد یک‌بارمصرف ${e.item.title}، $spoken',
             onTap: () =>
                 _copy(totpAt(e.totpConfig!, _freshNow).code, 'کد یک‌بارمصرف'),
             child: Container(
@@ -1585,6 +1593,27 @@ class _VaultEditorPageState extends State<VaultEditorPage>
   bool _saving = false;
   bool _secretVisible = false;
   bool _detailsOpen = false;
+  // Audit R-096 L-15: dirty snapshot for the discard guard.
+  late final String _initialSnapshot;
+  bool _saved = false;
+  String _snapshot() => [
+    _kind.name,
+    _favorite,
+    _title.text,
+    _username.text,
+    _secret.text,
+    _url.text,
+    _notes.text,
+    _link.text,
+    _issuer.text,
+    _totpAlgorithm.name,
+    _totpDigits,
+    _totpPeriod,
+  ].join('\u0000');
+  bool get _dirty => _snapshot() != _initialSnapshot;
+  void _edited() {
+    if (mounted) setState(() {});
+  }
 
   bool get _isNew => widget.item == null;
 
@@ -1618,6 +1647,18 @@ class _VaultEditorPageState extends State<VaultEditorPage>
       _totpDigits = item.totpDigits == 8 ? 8 : 6;
       _totpPeriod = item.totpPeriod;
     }
+    for (final c in [
+      _title,
+      _username,
+      _secret,
+      _url,
+      _notes,
+      _link,
+      _issuer,
+    ]) {
+      c.addListener(_edited);
+    }
+    _initialSnapshot = _snapshot();
   }
 
   @override
@@ -1744,7 +1785,11 @@ class _VaultEditorPageState extends State<VaultEditorPage>
           totpIssuer: _issuer.text,
         );
       }
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        setState(() => _saved = true);
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted) Navigator.of(context).pop();
+      }
     } catch (_) {
       // Never echo the secret in an error; just say it failed
       // and keep the form (phase-7 audit).
@@ -1851,146 +1896,148 @@ class _VaultEditorPageState extends State<VaultEditorPage>
             VaultKind.password => 'رمز عبور جدید',
           }
         : 'ویرایش مورد';
-    return SadafPage(
-      title: title,
-      children: [
-        if (_kind == VaultKind.totp) ...[
+    return SadafDirtyGuard(
+      dirty: _dirty,
+      allowPop: _saved,
+      child: SadafPage(
+        title: title,
+        children: [
+          if (_kind == VaultKind.totp) ...[
+            _field(
+              label: 'پیوند otpauth (متن QR) را بچسبان',
+              controller: _link,
+              hint: 'otpauth://totp/…',
+              helper: 'یا کلید مخفی را پایین دستی وارد کن.',
+              error: _linkError,
+              ltr: true,
+              onChanged: (_) => setState(() => _linkError = null),
+            ),
+            const SizedBox(height: SadafSpace.s3),
+            SadafButton(
+              label: 'خواندن پیوند',
+              kind: SadafButtonKind.secondary,
+              onTap: _applyLink,
+            ),
+            const SizedBox(height: SadafSpace.s4),
+          ],
           _field(
-            label: 'پیوند otpauth (متن QR) را بچسبان',
-            controller: _link,
-            hint: 'otpauth://totp/…',
-            helper: 'یا کلید مخفی را پایین دستی وارد کن.',
-            error: _linkError,
-            ltr: true,
-            onChanged: (_) => setState(() => _linkError = null),
-          ),
-          const SizedBox(height: SadafSpace.s3),
-          SadafButton(
-            label: 'خواندن پیوند',
-            kind: SadafButtonKind.secondary,
-            onTap: _applyLink,
+            label: _kind == VaultKind.password ? 'عنوان' : 'نام سرویس',
+            controller: _title,
+            autofocus: _isNew,
+            onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: SadafSpace.s4),
-        ],
-        _field(
-          label: _kind == VaultKind.password ? 'عنوان' : 'نام سرویس',
-          controller: _title,
-          autofocus: _isNew,
-          onChanged: (_) => setState(() {}),
-        ),
-        const SizedBox(height: SadafSpace.s4),
-        if (_kind == VaultKind.password)
-          _field(
-            label: 'نام کاربری',
-            controller: _username,
-            ltr: true,
-            onChanged: (_) => setState(() {}),
-          )
-        else if (_kind == VaultKind.token)
-          _field(
-            label: 'سرویس‌دهنده (اختیاری)',
-            controller: _issuer,
-            onChanged: (_) => setState(() {}),
-          ),
-        if (_kind != VaultKind.totp) const SizedBox(height: SadafSpace.s4),
-        _field(
-          label: _kind == VaultKind.totp ? 'کلید مخفی (Base32)' : _kind.label,
-          controller: _secret,
-          obscure: !_secretVisible,
-          ltr: true,
-          helper: _kind == VaultKind.totp
-              ? 'حروف و عددهای کلیدی که سرویس داده است.'
-              : null,
-          error:
-              _kind == VaultKind.totp &&
-                  _secret.text.isNotEmpty &&
-                  !_totpSecretValid
-              ? 'کلید مخفی معتبر نیست؛ حروف و عددهای آن را بررسی کن.'
-              : null,
-          suffix: IconButton(
-            tooltip: _secretVisible ? 'پنهان کردن' : 'نمایش',
-            icon: Icon(
-              _secretVisible
-                  ? Icons.visibility_off_outlined
-                  : Icons.visibility_outlined,
+          if (_kind == VaultKind.password)
+            _field(
+              label: 'نام کاربری',
+              controller: _username,
+              ltr: true,
+              onChanged: (_) => setState(() {}),
+            )
+          else if (_kind == VaultKind.token)
+            _field(
+              label: 'سرویس‌دهنده (اختیاری)',
+              controller: _issuer,
+              onChanged: (_) => setState(() {}),
             ),
-            onPressed: () => setState(() => _secretVisible = !_secretVisible),
+          if (_kind != VaultKind.totp) const SizedBox(height: SadafSpace.s4),
+          _field(
+            label: _kind == VaultKind.totp ? 'کلید مخفی (Base32)' : _kind.label,
+            controller: _secret,
+            obscure: !_secretVisible,
+            ltr: true,
+            helper: _kind == VaultKind.totp
+                ? 'حروف و عددهای کلیدی که سرویس داده است.'
+                : null,
+            error:
+                _kind == VaultKind.totp &&
+                    _secret.text.isNotEmpty &&
+                    !_totpSecretValid
+                ? 'کلید مخفی معتبر نیست؛ حروف و عددهای آن را بررسی کن.'
+                : null,
+            suffix: IconButton(
+              tooltip: _secretVisible ? 'پنهان کردن' : 'نمایش',
+              icon: Icon(
+                _secretVisible
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+              ),
+              onPressed: () => setState(() => _secretVisible = !_secretVisible),
+            ),
+            onChanged: (_) => setState(() {}),
           ),
-          onChanged: (_) => setState(() {}),
-        ),
-        if (_kind != VaultKind.totp) ...[
-          const SizedBox(height: SadafSpace.s2),
-          PasswordStrengthMeter(
-            strength: estimatePasswordStrength(_secret.text),
-          ),
-          const SizedBox(height: SadafSpace.s3),
-          SadafButton(
-            label: 'ساختن رمز قوی',
-            kind: SadafButtonKind.secondary,
-            icon: Icons.refresh_outlined,
-            onTap: _openGenerator,
-          ),
-        ],
-        if (_kind == VaultKind.totp) ...[
-          if (_totpSecretValid && _secret.text.isNotEmpty) ...[
-            const SizedBox(height: SadafSpace.s4),
-            Row(
-              children: [
-                Text(
-                  'کد فعلی: ',
-                  style: sadafText(SadafType.body, FontWeight.w600),
-                ),
-                Expanded(
-                  child: TotpCodeView(
-                    config: TotpConfig(
-                      secretBase32: normalizeBase32(_secret.text),
-                      algorithm: _totpAlgorithm,
-                      digits: _totpDigits,
-                      periodSeconds: _totpPeriod,
+          if (_kind != VaultKind.totp) ...[
+            const SizedBox(height: SadafSpace.s2),
+            PasswordStrengthMeter(
+              strength: estimatePasswordStrength(_secret.text),
+            ),
+            const SizedBox(height: SadafSpace.s3),
+            SadafButton(
+              label: 'ساختن رمز قوی',
+              kind: SadafButtonKind.secondary,
+              icon: Icons.refresh_outlined,
+              onTap: _openGenerator,
+            ),
+          ],
+          if (_kind == VaultKind.totp) ...[
+            if (_totpSecretValid && _secret.text.isNotEmpty) ...[
+              const SizedBox(height: SadafSpace.s4),
+              Row(
+                children: [
+                  Text(
+                    'کد فعلی: ',
+                    style: sadafText(SadafType.body, FontWeight.w600),
+                  ),
+                  Expanded(
+                    child: TotpCodeView(
+                      config: TotpConfig(
+                        secretBase32: normalizeBase32(_secret.text),
+                        algorithm: _totpAlgorithm,
+                        digits: _totpDigits,
+                        periodSeconds: _totpPeriod,
+                      ),
+                      now: widget.now?.call() ?? DateTime.now(),
                     ),
-                    now: widget.now?.call() ?? DateTime.now(),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: SadafSpace.s4),
+            SadafList(
+              children: [
+                _choiceRow(
+                  'رقم',
+                  '${toPersianDigits('$_totpDigits')} رقمی',
+                  () => _choiceSheet<int>(
+                    title: 'رقم',
+                    options: const [6, 8],
+                    labelOf: (d) => '${toPersianDigits('$d')} رقمی',
+                    onPick: (d) => setState(() => _totpDigits = d),
+                  ),
+                ),
+                _choiceRow(
+                  'دوره',
+                  '${toPersianDigits('$_totpPeriod')} ثانیه',
+                  () => _choiceSheet<int>(
+                    title: 'دوره',
+                    options: const [15, 30, 60],
+                    labelOf: (p) => '${toPersianDigits('$p')} ثانیه',
+                    onPick: (p) => setState(() => _totpPeriod = p),
                   ),
                 ),
               ],
             ),
+            const SizedBox(height: SadafSpace.s2),
+            Text(
+              'کد با ساعت دستگاه ساخته می‌شود؛ اگر ساعت دستگاه '
+              'درست نباشد، کد هم درست نیست.',
+              style: sadafText(SadafType.cap, FontWeight.w500, SadafColor.ink2),
+            ),
           ],
           const SizedBox(height: SadafSpace.s4),
-          SadafList(
-            children: [
-              _choiceRow(
-                'رقم',
-                '${toPersianDigits('$_totpDigits')} رقمی',
-                () => _choiceSheet<int>(
-                  title: 'رقم',
-                  options: const [6, 8],
-                  labelOf: (d) => '${toPersianDigits('$d')} رقمی',
-                  onPick: (d) => setState(() => _totpDigits = d),
-                ),
-              ),
-              _choiceRow(
-                'دوره',
-                '${toPersianDigits('$_totpPeriod')} ثانیه',
-                () => _choiceSheet<int>(
-                  title: 'دوره',
-                  options: const [15, 30, 60],
-                  labelOf: (p) => '${toPersianDigits('$p')} ثانیه',
-                  onPick: (p) => setState(() => _totpPeriod = p),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: SadafSpace.s2),
-          Text(
-            'کد با ساعت دستگاه ساخته می‌شود؛ اگر ساعت دستگاه '
-            'درست نباشد، کد هم درست نیست.',
-            style: sadafText(SadafType.cap, FontWeight.w500, SadafColor.ink2),
-          ),
-        ],
-        const SizedBox(height: SadafSpace.s4),
-        Semantics(
-          button: true,
-          label: 'جزئیات بیشتر',
-          child: GestureDetector(
+          SadafTapTarget(
+            semanticLabel: 'جزئیات بیشتر',
+            expanded: _detailsOpen,
             onTap: () => setState(() => _detailsOpen = !_detailsOpen),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: SadafSpace.s2),
@@ -2021,78 +2068,78 @@ class _VaultEditorPageState extends State<VaultEditorPage>
               ),
             ),
           ),
-        ),
-        if (_detailsOpen) ...[
-          const SizedBox(height: SadafSpace.s3),
-          Text(
-            'نوع',
-            style: sadafText(SadafType.sm, FontWeight.w600, SadafColor.ink2),
-          ),
-          const SizedBox(height: SadafSpace.s2),
-          SadafSegmented(
-            labels: [for (final k in VaultKind.values) k.label],
-            selectedIndex: _kind.index,
-            onSelected: (i) => setState(() => _kind = VaultKind.values[i]),
-          ),
-          if (_kind != VaultKind.password) ...[
-            const SizedBox(height: SadafSpace.s4),
-            _field(label: 'نام کاربری', controller: _username, ltr: true),
-          ],
-          if (_kind == VaultKind.totp) ...[
-            const SizedBox(height: SadafSpace.s4),
-            _field(label: 'سرویس‌دهنده (اختیاری)', controller: _issuer),
+          if (_detailsOpen) ...[
             const SizedBox(height: SadafSpace.s3),
-            Wrap(
-              spacing: SadafSpace.s2,
-              runSpacing: SadafSpace.s2,
+            Text(
+              'نوع',
+              style: sadafText(SadafType.sm, FontWeight.w600, SadafColor.ink2),
+            ),
+            const SizedBox(height: SadafSpace.s2),
+            SadafSegmented(
+              labels: [for (final k in VaultKind.values) k.label],
+              selectedIndex: _kind.index,
+              onSelected: (i) => setState(() => _kind = VaultKind.values[i]),
+            ),
+            if (_kind != VaultKind.password) ...[
+              const SizedBox(height: SadafSpace.s4),
+              _field(label: 'نام کاربری', controller: _username, ltr: true),
+            ],
+            if (_kind == VaultKind.totp) ...[
+              const SizedBox(height: SadafSpace.s4),
+              _field(label: 'سرویس‌دهنده (اختیاری)', controller: _issuer),
+              const SizedBox(height: SadafSpace.s3),
+              Wrap(
+                spacing: SadafSpace.s2,
+                runSpacing: SadafSpace.s2,
+                children: [
+                  for (final algorithm in TotpAlgorithm.values)
+                    SadafChip(
+                      label: algorithm.label,
+                      selected: _totpAlgorithm == algorithm,
+                      onTap: () => setState(() => _totpAlgorithm = algorithm),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: SadafSpace.s4),
+            _field(
+              label: 'نشانی (اختیاری)',
+              controller: _url,
+              ltr: true,
+              keyboardType: TextInputType.url,
+            ),
+            const SizedBox(height: SadafSpace.s4),
+            _field(
+              label: 'یادداشت (اختیاری)',
+              controller: _notes,
+              minLines: 2,
+              maxLines: 4,
+            ),
+            const SizedBox(height: SadafSpace.s3),
+            Row(
               children: [
-                for (final algorithm in TotpAlgorithm.values)
-                  SadafChip(
-                    label: algorithm.label,
-                    selected: _totpAlgorithm == algorithm,
-                    onTap: () => setState(() => _totpAlgorithm = algorithm),
+                Expanded(
+                  child: Text(
+                    'علاقه‌مندی',
+                    style: sadafText(SadafType.body, FontWeight.w600),
                   ),
+                ),
+                SadafSwitch(
+                  value: _favorite,
+                  label: 'علاقه‌مندی',
+                  onChanged: (v) => setState(() => _favorite = v),
+                ),
               ],
             ),
           ],
           const SizedBox(height: SadafSpace.s4),
-          _field(
-            label: 'نشانی (اختیاری)',
-            controller: _url,
-            ltr: true,
-            keyboardType: TextInputType.url,
-          ),
-          const SizedBox(height: SadafSpace.s4),
-          _field(
-            label: 'یادداشت (اختیاری)',
-            controller: _notes,
-            minLines: 2,
-            maxLines: 4,
-          ),
-          const SizedBox(height: SadafSpace.s3),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'علاقه‌مندی',
-                  style: sadafText(SadafType.body, FontWeight.w600),
-                ),
-              ),
-              SadafSwitch(
-                value: _favorite,
-                label: 'علاقه‌مندی',
-                onChanged: (v) => setState(() => _favorite = v),
-              ),
-            ],
+          SadafButton(
+            label: 'ذخیره',
+            loading: _saving,
+            onTap: _canSave ? _save : null,
           ),
         ],
-        const SizedBox(height: SadafSpace.s4),
-        SadafButton(
-          label: 'ذخیره',
-          loading: _saving,
-          onTap: _canSave ? _save : null,
-        ),
-      ],
+      ),
     );
   }
 
