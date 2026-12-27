@@ -91,6 +91,7 @@ jobs:
           create role anon;
           create role authenticated;
           create role service_role;
+          create role supabase_auth_admin;
           create schema auth;
           create publication supabase_realtime;
           create schema extensions;
