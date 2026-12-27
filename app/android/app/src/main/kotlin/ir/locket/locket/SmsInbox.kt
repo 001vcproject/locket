@@ -290,11 +290,13 @@ class SmsReceiver : BroadcastReceiver() {
             @Suppress("DEPRECATION") Notification.Builder(context)
         }
         val notification = builder
-            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setSmallIcon(R.drawable.ic_stat_locket)
             .setContentTitle("پیامک بانکی تازه")
             .setContentText("برای بررسی، لاکت را باز کنید")
             .setContentIntent(open)
             .setAutoCancel(true)
+            // R-093: child of the persistent status group.
+            .setGroup(PersistentNotification.GROUP_KEY)
             .build()
         try {
             manager.notify(NOTIFICATION_ID, notification)

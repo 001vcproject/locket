@@ -7,12 +7,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
 /**
- * R-079/G05: the persistent, silent "Locket is watching bank
- * SMS" notification the owner asked for. It is an ongoing
+ * R-079/G05: the persistent, silent "Locket is active"
+ * notification the owner asked for. It is an ongoing
  * notification on an IMPORTANCE_MIN channel: on stock Android
  * that means no status-bar icon and no sound/vibration/badge;
  * it only appears when the notification shade is pulled down.
@@ -32,10 +33,16 @@ import androidx.core.app.NotificationManagerCompat
  * touches the passive SMS receiver.
  */
 object PersistentNotification {
-    private const val CHANNEL_ID = "locket_status"
+    private const val CHANNEL_ID = "locket_status_v2"
+    private const val OLD_CHANNEL_ID = "locket_status"
     private const val NOTIFICATION_ID = 7901
     private const val PREFS = "locket_persistent_notification"
     private const val PREF_WANTED = "wanted"
+
+    /** R-093: bank-SMS notifications group under this ongoing
+     * status notification (it is the group summary/parent), so
+     * the shade shows one Locket stack, not separate entries. */
+    const val GROUP_KEY = "ir.locket.locket.STATUS_GROUP"
 
     fun setWanted(context: Context, wanted: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -78,6 +85,11 @@ object PersistentNotification {
                 enableVibration(false)
                 setShowBadge(false)
             }
+            // R-093: channel importance is immutable once
+            // created, so the shade-only behaviour ships on a
+            // fresh IMPORTANCE_MIN channel and the v1.2.0
+            // channel is deleted on existing installs.
+            manager.deleteNotificationChannel(OLD_CHANNEL_ID)
             manager.createNotificationChannel(channel)
         }
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -91,10 +103,25 @@ object PersistentNotification {
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE,
         )
+        // R-093: own component (logo tile + one line) and a
+        // real monochrome small icon; the full-colour launcher
+        // raster rendered as an empty square. IMPORTANCE_MIN +
+        // PRIORITY_MIN keep it out of the status bar on stock
+        // Android (shade only, like a media player); MIUI may
+        // still surface an icon by its own settings.
+        val content = RemoteViews(
+            context.packageName,
+            R.layout.notification_status,
+        )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("لاکت فعال است — پیامک‌های بانکی زیر نظرند")
+            .setSmallIcon(R.drawable.ic_stat_locket)
+            .setContentTitle("لاکت فعال است")
+            .setCustomContentView(content)
+            .setCustomBigContentView(content)
+            .setColor(0xFF2148C9.toInt())
             .setOngoing(true)
+            .setGroup(GROUP_KEY)
+            .setGroupSummary(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)

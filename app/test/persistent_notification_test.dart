@@ -35,7 +35,16 @@ void main() {
     expect(handler, contains('setOngoing(true)'));
     expect(handler, contains('setSilent(true)'));
     expect(handler, contains('PRIORITY_MIN'));
-    expect(handler, contains('لاکت فعال است — پیامک‌های بانکی زیر نظرند'));
+    expect(handler, contains('setContentTitle("لاکت فعال است")'));
+    // R-093: real monochrome small icon (never the colour
+    // launcher raster = empty square), own layout component,
+    // fresh MIN channel with the old one deleted.
+    expect(handler, contains('R.drawable.ic_stat_locket'));
+    expect(handler, isNot(contains('R.mipmap.ic_launcher')));
+    expect(handler, contains('R.layout.notification_status'));
+    expect(handler, contains('locket_status_v2'));
+    expect(handler, contains('deleteNotificationChannel(OLD_CHANNEL_ID)'));
+    expect(handler, contains('setGroupSummary(true)'));
     expect(handler, contains('setContentIntent'));
   });
 

@@ -80,14 +80,25 @@ class _SadafDigitRollState extends State<SadafDigitRoll>
       color: widget.color,
       height: 1.3,
     );
-    // Fixed digit cell width (measured, tabular figures): the
-    // OverflowBox column needs a finite width or layout fails.
-    final painter = TextPainter(
-      text: TextSpan(text: '۰', style: style),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    final cellWidth = painter.width;
-    painter.dispose();
+    // Fixed digit cell width = the WIDEST Persian digit, not
+    // just ۰: sizing to ۰ clipped wider digits (۲/۴/۸) at the
+    // cell edges and made the hero figure look thin/distorted
+    // on the owner's phone (R-093).
+    final digitWidths = <double>[];
+    var cellWidth = 0.0;
+    for (var d = 0; d <= 9; d++) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: String.fromCharCode(_persianZero + d),
+          style: style,
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      digitWidths.add(painter.width);
+      if (painter.width > cellWidth) cellWidth = painter.width;
+      painter.dispose();
+    }
+    cellWidth += 2; // widest digit + breathing room
     var fromRight = 0;
     final digitCount = chars.where((c) => _digitValue(c) != null).length;
     final children = <Widget>[];
@@ -110,10 +121,16 @@ class _SadafDigitRollState extends State<SadafDigitRoll>
           }
         });
       }
+      // Natural width of THIS digit (R-093): a uniform widest-
+      // digit cell spaced the figure out unreadably, a ۰-width
+      // cell clipped wider digits. Clip vertically only so
+      // wider digits passing through the roll are not cut.
+      final ownWidth = digitWidths[digit] + 1;
       children.add(
         ClipRect(
+          clipper: const _VerticalClipper(),
           child: SizedBox(
-            width: cellWidth,
+            width: ownWidth,
             height: cell,
             child: AnimatedBuilder(
               animation: column,
@@ -131,9 +148,11 @@ class _SadafDigitRollState extends State<SadafDigitRoll>
                       for (var d = 0; d <= 9; d++)
                         SizedBox(
                           height: cell,
-                          child: Text(
-                            String.fromCharCode(_persianZero + d),
-                            style: style,
+                          child: Center(
+                            child: Text(
+                              String.fromCharCode(_persianZero + d),
+                              style: style.copyWith(height: 1.0),
+                            ),
                           ),
                         ),
                     ],
@@ -163,4 +182,17 @@ class _SadafDigitRollState extends State<SadafDigitRoll>
       ),
     );
   }
+}
+
+/// Clips top/bottom (the roll window) but lets glyphs use
+/// their full natural width horizontally.
+class _VerticalClipper extends CustomClipper<Rect> {
+  const _VerticalClipper();
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(-size.width, 0, size.width * 3, size.height);
+
+  @override
+  bool shouldReclip(_VerticalClipper oldClipper) => false;
 }

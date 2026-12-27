@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome Locket "L." mark for notification small icons.
+     A full-colour launcher raster renders as an empty square
+     silhouette in the shade/status bar (owner report R-093);
+     notification small icons must be a single-colour alpha mask. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:translateX="-1.16"
+        android:translateY="-1.16"
+        android:scaleX="0.01317"
+        android:scaleY="0.01317">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M1219.35,1341v103.06H691.07c-153.32,0-279.63-115.71-296.33-264.59a302.94,302.94,0,0,1-1.87-33.6v-590H549.48a156.6,156.6,0,0,1,156.6,156.61v364.52a102.44,102.44,0,0,0,102.44,102.44h249.31A161.52,161.52,0,0,1,1219.35,1341Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M1342.53,1311.79a132.3,132.3 0,1 0,264.6 0a132.3,132.3 0,1 0,-264.6 0Z" />
+    </group>
+</vector>

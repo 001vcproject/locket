@@ -225,17 +225,20 @@ object ReminderStore {
             Notification.Builder(context)
         }
         val publicVersion = publicBuilder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_locket)
             .setContentTitle("یادآوری لاکت")
             .setContentText("برای دیدن، لاکت را باز کنید")
             .build()
         val notification = builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_locket)
             .setContentTitle(item.title)
             .setContentText(item.body)
             .setStyle(Notification.BigTextStyle().bigText(item.body))
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
+            // Reminders stack together, separate from the
+            // status group so their alerting is unchanged.
+            .setGroup("ir.locket.locket.REMINDERS_GROUP")
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion)
             .build()
