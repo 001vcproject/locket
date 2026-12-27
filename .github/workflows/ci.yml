@@ -92,6 +92,7 @@ jobs:
           create role authenticated;
           create role service_role;
           create schema auth;
+          create publication supabase_realtime;
           create schema extensions;
           create extension if not exists pgcrypto with schema extensions;
           create table auth.users (
