@@ -191,10 +191,25 @@ disabled and `site_url` fixed in live auth config (snapshot in
   and invite emails in plaintext. No ciphertext padding.
 - The PIN lockout deadline is wall-clock based; advancing the
   phone clock shortens it (Argon2id cost per guess remains).
-- Clipboard: locking clears our copied secret, but the Android
-  sensitive-clip flag is not set and Windows clipboard
-  history/cloud may retain copies (Settings now says so on
-  Windows). Secrets in memory are not zeroized. Screenshot
+  R-095: the failed-attempt counter is persisted before the
+  Argon2id unwrap, so killing the app mid-attempt no longer
+  erases the attempt. Monotonic-clock lockout remains open.
+- Sender auto-approval (R-094/R-095): a new sender confidently
+  identified as an already-approved bank auto-approves, EXCEPT
+  personal Iranian mobile numbers (09.../+989...), which are
+  never confident -- a fake deposit SMS from a personal number
+  stays pending. Residual risk: a rented bulk short code with a
+  copied bank body could still auto-approve; closing that
+  (balance-chain gate on first transaction, or a notice on
+  every auto-approval) is an owner decision.
+- Clipboard (R-095): copied secrets use the native sensitive
+  path -- Android EXTRA_IS_SENSITIVE with a label-checked
+  clear, Windows history/cloud exclusion formats with a
+  marker-checked clear -- so auto-clear works after switching
+  apps and never wipes a newer user copy. Manual lock clears
+  immediately; window-switch auto-lock relies on the timed
+  clear so paste still works. Secrets in memory are not
+  zeroized. Screenshot
   blocking on Windows is SetWindowDisplayAffinity
   WDA_EXCLUDEFROMCAPTURE since step 9.3 (Windows 10 2004+;
   older Windows may refuse it silently, and a camera pointed

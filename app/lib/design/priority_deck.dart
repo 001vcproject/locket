@@ -102,7 +102,10 @@ class _SadafPriorityDeckState extends State<SadafPriorityDeck>
       return;
     }
     _flinging = true;
-    _dx.animateTo(440 * direction, velocity: velocity);
+    // Audit H5: fling fully off-screen at any width (desktop
+    // content cap is wider than the old fixed 440px).
+    final width = MediaQuery.sizeOf(context).width;
+    _dx.animateTo((width + 80) * direction, velocity: velocity);
   }
 
   void _dragEnd(DragEndDetails details) {
@@ -161,7 +164,14 @@ class _SadafPriorityDeckState extends State<SadafPriorityDeck>
             scale: 1 - depth * 0.05,
             alignment: Alignment.topCenter,
             child: GestureDetector(
-              onHorizontalDragStart: isTop ? (_) => _dx.stop() : null,
+              onHorizontalDragStart: isTop
+                  ? (_) {
+                      // Audit H5: grabbing mid-fling cancels the
+                      // fling instead of sending the card to back.
+                      _flinging = false;
+                      _dx.stop();
+                    }
+                  : null,
               onHorizontalDragUpdate: isTop
                   ? (d) => _dx.jumpTo(_dx.value + d.delta.dx)
                   : null,
@@ -263,11 +273,14 @@ class _DeckCard extends StatelessWidget {
                 children: [
                   if (counter != null)
                     Expanded(
-                      child: Semantics(
-                        button: true,
-                        label: 'مورد بعدی',
-                        child: GestureDetector(
-                          onTap: onCounterTap,
+                      child: SadafPressable(
+                        onTap: onCounterTap,
+                        semanticLabel: 'مورد بعدی',
+                        child: Container(
+                          constraints: const BoxConstraints(
+                            minHeight: 44, // +focus padding = 48 target
+                          ),
+                          alignment: AlignmentDirectional.centerStart,
                           child: Text(
                             counter!,
                             style: SadafType.style(
@@ -285,7 +298,9 @@ class _DeckCard extends StatelessWidget {
                     onTap: item.onAction,
                     semanticLabel: item.actionLabel,
                     child: Container(
-                      constraints: const BoxConstraints(minHeight: 40),
+                      constraints: const BoxConstraints(
+                        minHeight: 44, // +focus padding = 48 target
+                      ),
                       padding: const EdgeInsets.symmetric(
                         horizontal: SadafSpace.s5,
                       ),

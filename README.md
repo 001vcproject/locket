@@ -18,7 +18,7 @@ Invite-only registered users, each with their own email/password account and pri
 
 ## Current status
 
-The live status is in `STATUS.md`. In one line: "Build started 2026-12-23 (R-059): Flutter scaffold with Persian RTL light-only five-tab shell, analyze clean, tests passing."
+The live status is in `STATUS.md`. In one line: "v1.2.x shipped: complete Sadaf UI/UX and motion redesign, bank-SMS accounting, notebook, vault, encrypted Supabase sync, Android arm64 + single-file Windows releases (see GitHub Releases)."
 
 ## Tech stack
 
@@ -35,7 +35,7 @@ The live status is in `STATUS.md`. In one line: "Build started 2026-12-23 (R-059
 
 ## How to run it
 
-App code is in `app/`. Run `cd app && flutter pub get && flutter test`; `flutter run` needs an Android device/emulator with Android SDK, or a Windows machine for the Windows build. The earlier prototype is at `prototype/index.html`.
+App code is in `app/`. Run `cd app && flutter pub get && flutter test`; `flutter run` needs an Android device/emulator with Android SDK, or a Windows machine for the Windows build. The approved Sadaf design prototype is at `prototype/redesign/index.html`.
 
 ## Project structure
 
@@ -58,8 +58,9 @@ App code is in `app/`. Run `cd app && flutter pub get && flutter test`; `flutter
 |-- docs/specs/                      Module PRDs (Accounting, Notebook, Vault)
 |-- docs/design/                     Design system spec and Dart design tokens
 |-- docs/templates/                  Optional PRD, Plan, Code Review, Persian/RTL & harness templates
-|-- prototype/index.html             Earlier single-file clickable prototype (sample data)
-`-- src/                             Main project code (added after prototype approval)
+|-- prototype/                       Design prototypes (redesign/ is the approved Sadaf prototype)
+|-- supabase/                        Sync schema migrations and RLS
+`-- app/                             Flutter app code (Android + Windows)
 ```
 
 ## Where to find things

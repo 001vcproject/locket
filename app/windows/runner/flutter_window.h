@@ -35,6 +35,11 @@ class FlutterWindow : public Win32Window {
   // window's lifetime.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       secure_window_channel_;
+
+  // Sensitive-clipboard channel (audit C3): copy excluded from
+  // clipboard history/cloud, clear without reading.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      clipboard_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

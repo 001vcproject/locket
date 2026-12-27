@@ -73,6 +73,13 @@ void showSadafToast(
   IconData? icon,
 }) {
   final messenger = ScaffoldMessenger.of(context);
+  // Audit L2: 104 clears the tab bar on tab pages; pushed pages
+  // and wide windows use 88 -- lower than the tab-bar offset but
+  // still clear of bottom action buttons (a 24 margin covered
+  // the vault editor save button).
+  final onTabPage =
+      MediaQuery.sizeOf(context).width < 600 &&
+      (ModalRoute.of(context)?.isFirst ?? true);
   messenger.hideCurrentSnackBar();
   messenger.showSnackBar(
     SnackBar(
@@ -81,7 +88,7 @@ void showSadafToast(
       backgroundColor: Colors.transparent,
       elevation: 0,
       padding: EdgeInsets.zero,
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 104),
+      margin: EdgeInsets.fromLTRB(16, 0, 16, onTabPage ? 104 : 88),
       // Cap the width on desktop windows; phones use margins.
       content: Center(
         child: ConstrainedBox(

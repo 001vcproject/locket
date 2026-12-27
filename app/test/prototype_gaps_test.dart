@@ -41,7 +41,7 @@ void main() {
     await t.tap(find.textContaining('بکش برای مورد بعدی'));
     await t.pumpAndSettle();
     expect(find.text('مغایرت موجودی'), findsOneWidget);
-    expect(find.text('خلاصه این ماه'), findsOneWidget);
+    expect(find.text('خلاصه این ماه (تومان)'), findsOneWidget);
   });
 
   testWidgets('R-090 notebook bento tiles + FAB sheet', (t) async {

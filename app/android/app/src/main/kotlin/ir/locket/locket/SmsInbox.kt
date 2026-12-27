@@ -86,10 +86,25 @@ object SmsInboxStore {
         val sealed = cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
         val envelope = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) +
             "." + Base64.encodeToString(sealed, Base64.NO_WRAP)
-        File(dir(context), "${UUID.randomUUID()}.enc").writeText(envelope)
+        // Audit M9: atomic write (tmp + rename) so a kill
+        // mid-write never leaves a partial .enc behind.
+        val id = UUID.randomUUID().toString()
+        val tmp = File(dir(context), "$id.tmp")
+        tmp.writeText(envelope)
+        if (!tmp.renameTo(File(dir(context), "$id.enc"))) {
+            tmp.delete()
+            throw IllegalStateException("inbox rename failed")
+        }
     }
 
-    /** Decrypts and deletes every inbox entry (oldest first). */
+    /**
+     * Decrypts every inbox entry (oldest first) WITHOUT deleting
+     * it (audit M9 two-phase drain): Dart acks ids after the
+     * messages are processed and stored, so a crash or Dart error
+     * redelivers instead of losing a bank SMS. Entries that fail
+     * to decrypt are quarantined as .bad (capped) rather than
+     * deleted, so a transient Keystore failure is not data loss.
+     */
     fun drain(context: Context): List<Map<String, Any>> {
         val files = dir(context).listFiles()
             ?.filter { it.name.endsWith(".enc") }
@@ -108,19 +123,37 @@ object SmsInboxStore {
                 val json = JSONObject(String(clear, Charsets.UTF_8))
                 result.add(
                     mapOf(
+                        "id" to file.name.removeSuffix(".enc"),
                         "sender" to json.optString("sender"),
                         "body" to json.optString("body"),
                         "receivedAt" to json.optLong("receivedAt"),
                     ),
                 )
-                file.delete()
             } catch (_: Exception) {
-                // Corrupt/foreign entry: drop it rather than retry
-                // forever; catch-up scan (5.4) is the safety net.
-                file.delete()
+                // Quarantine, never silently delete (audit M9).
+                val bad = File(dir(context), file.name + ".bad")
+                if (!file.renameTo(bad)) file.delete()
+                pruneQuarantine(context)
             }
         }
         return result
+    }
+
+    /** Deletes acked inbox entries after Dart processed them. */
+    fun ack(context: Context, ids: List<String>) {
+        val safe = ids.filter { it.matches(Regex("[A-Za-z0-9-]+")) }
+        for (id in safe) {
+            File(dir(context), "$id.enc").delete()
+        }
+    }
+
+    private fun pruneQuarantine(context: Context) {
+        val bad = dir(context).listFiles()
+            ?.filter { it.name.endsWith(".bad") }
+            ?.sortedBy { it.lastModified() }
+            ?: return
+        // Keep the newest 20 quarantined entries for diagnosis.
+        bad.dropLast(20).forEach { it.delete() }
     }
 
     /**

@@ -4,6 +4,8 @@
 #include <flutter/standard_method_codec.h>
 
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -79,6 +81,101 @@ bool FlutterWindow::OnCreate() {
         }
       });
 
+
+  // Sensitive clipboard (audit C3), same contract as Android:
+  // copySensitive writes CF_UNICODETEXT plus the
+  // ExcludeClipboardContentFromMonitorProcessing /
+  // CanIncludeInClipboardHistory / CanUploadToCloudClipboard
+  // formats (DWORD 0) so secrets stay out of Win+V history and
+  // cloud sync; clearSensitive empties the clipboard only when
+  // our exclusion format is present, so a newer user copy is
+  // left alone. No clipboard read is needed to clear.
+  clipboard_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "ir.locket.locket/clipboard",
+          &flutter::StandardMethodCodec::GetInstance());
+  clipboard_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        const UINT exclude_format = ::RegisterClipboardFormatW(
+            L"ExcludeClipboardContentFromMonitorProcessing");
+        if (call.method_name() == "copySensitive") {
+          const std::string* utf8 =
+              std::get_if<std::string>(call.arguments());
+          if (utf8 == nullptr) {
+            result->Error("bad_args", "copySensitive needs text");
+            return;
+          }
+          const int wide_len = ::MultiByteToWideChar(
+              CP_UTF8, 0, utf8->data(), static_cast<int>(utf8->size()),
+              nullptr, 0);
+          std::vector<wchar_t> wide(wide_len + 1, L'\0');
+          ::MultiByteToWideChar(CP_UTF8, 0, utf8->data(),
+                                static_cast<int>(utf8->size()),
+                                wide.data(), wide_len);
+          if (!::OpenClipboard(GetHandle())) {
+            result->Error("clipboard_busy", "OpenClipboard failed");
+            return;
+          }
+          ::EmptyClipboard();
+          HGLOBAL text_mem = ::GlobalAlloc(
+              GMEM_MOVEABLE, (wide_len + 1) * sizeof(wchar_t));
+          if (text_mem != nullptr) {
+            void* locked = ::GlobalLock(text_mem);
+            if (locked != nullptr) {
+              memcpy(locked, wide.data(),
+                     (wide_len + 1) * sizeof(wchar_t));
+              ::GlobalUnlock(text_mem);
+              if (::SetClipboardData(CF_UNICODETEXT, text_mem) == nullptr) {
+                ::GlobalFree(text_mem);
+              }
+            } else {
+              ::GlobalFree(text_mem);
+            }
+          }
+          const wchar_t* flags[] = {
+              L"ExcludeClipboardContentFromMonitorProcessing",
+              L"CanIncludeInClipboardHistory",
+              L"CanUploadToCloudClipboard",
+          };
+          for (const wchar_t* name : flags) {
+            const UINT format = ::RegisterClipboardFormatW(name);
+            HGLOBAL flag_mem = ::GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+            if (format != 0 && flag_mem != nullptr) {
+              void* locked = ::GlobalLock(flag_mem);
+              if (locked != nullptr) {
+                *static_cast<DWORD*>(locked) = 0;
+                ::GlobalUnlock(flag_mem);
+                if (::SetClipboardData(format, flag_mem) == nullptr) {
+                  ::GlobalFree(flag_mem);
+                }
+              } else {
+                ::GlobalFree(flag_mem);
+              }
+            } else if (flag_mem != nullptr) {
+              ::GlobalFree(flag_mem);
+            }
+          }
+          ::CloseClipboard();
+          result->Success();
+        } else if (call.method_name() == "clearSensitive") {
+          bool cleared = false;
+          if (::OpenClipboard(GetHandle())) {
+            if (exclude_format != 0 &&
+                ::IsClipboardFormatAvailable(exclude_format)) {
+              ::EmptyClipboard();
+              cleared = true;
+            }
+            ::CloseClipboard();
+          }
+          result->Success(flutter::EncodableValue(cleared));
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -93,6 +190,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   secure_window_channel_ = nullptr;
+  clipboard_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

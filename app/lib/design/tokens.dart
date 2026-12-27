@@ -12,7 +12,7 @@ abstract final class SadafColor {
   static const amb4 = Color(0xFFC4ADFF);
   static const ink = Color(0xFF10152A);
   static const ink2 = Color(0xFF333A52);
-  static const ink3 = Color(0xFF333A52);
+  static const ink3 = Color(0xFF5F6879); // audit L1: tertiary, AA on bg
   static const accent = Color(0xFF2148C9);
   static const accentText = Color(0xFF15308F);
   static const accentSoft = Color(0x1C2148C9);
@@ -77,7 +77,7 @@ abstract final class SadafSpace {
 abstract final class SadafSize {
   static const tap = 48.0, btn = 52.0, chip = 40.0, row = 64.0;
   static const head = 56.0, tab = 68.0, lens = 56.0, cardH = 204.0;
-  static const cardW = 358.0, deck = 148.0, peek = 56.0, key = 64.0;
+  static const cardW = 358.0, deck = 156.0, peek = 56.0, key = 64.0;
   static const otp = 56.0, icon = 23.0, icoBox = 40.0, fab = 60.0;
   static const avatar = 48.0, emblem = 132.0, ring = 28.0, dot = 12.0;
   static const switchW = 48.0, switchH = 28.0, knob = 22.0, grab = 40.0;

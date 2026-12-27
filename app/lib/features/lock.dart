@@ -16,9 +16,9 @@ import '../core/money.dart';
 import '../core/settings.dart';
 import '../core/settings_store.dart';
 import '../core/secure_window.dart';
-import '../design/components.dart' show SadafSegmented;
+import '../design/components.dart' show SadafPressable, SadafSegmented;
 import '../design/entry.dart';
-import '../design/surfaces.dart' show SadafKeypad, SadafPinDots;
+import '../design/surfaces.dart' show SadafKeypad, SadafPinDots, showSadafSheet;
 import '../design/tokens.dart';
 import 'accounting/reconciliation.dart';
 import 'accounting/sender_approval.dart';
@@ -270,6 +270,12 @@ class _PinLockPageState extends State<PinLockPage> {
           final drained = await platform.drainInbox();
           if (drained.isNotEmpty) {
             await SmsInboxProcessor(database).process(drained);
+            // Audit M9: delete native files only after processing
+            // succeeded; a crash before this redelivers safely.
+            await platform.ackInbox([
+              for (final sms in drained)
+                if (sms.inboxId != null) sms.inboxId!,
+            ]);
           }
           // Catch-up scan (R-043): anything the background
           // receiver missed while the app was killed is picked up
@@ -619,6 +625,30 @@ class _PinLockPageState extends State<PinLockPage> {
                                       : null,
                                 ),
                               ),
+                              if (_mode == _LockMode.unlock) ...[
+                                const SizedBox(height: SadafSpace.s3),
+                                SadafPressable(
+                                  onTap: _forgotPin,
+                                  semanticLabel: 'رمز را فراموش کرده‌ام',
+                                  child: Container(
+                                    constraints: const BoxConstraints(
+                                      minHeight: SadafSize.tap,
+                                    ),
+                                    alignment: Alignment.center,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: SadafSpace.s4,
+                                    ),
+                                    child: Text(
+                                      'رمز را فراموش کرده‌ام',
+                                      style: SadafType.style(
+                                        SadafType.body,
+                                        FontWeight.w600,
+                                        color: SadafColor.accentText,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ],
                         ),
@@ -629,6 +659,53 @@ class _PinLockPageState extends State<PinLockPage> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Audit H7: honest recovery guidance. There is no PIN reset
+  /// (the PIN wraps the device key); the sheet explains the only
+  /// routes without offering a wipe from the lock screen.
+  void _forgotPin() {
+    showSadafSheet<void>(
+      context,
+      semanticLabel: 'رمز را فراموش کرده‌ام',
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SadafSpace.s5,
+          SadafSpace.s2,
+          SadafSpace.s5,
+          SadafSpace.s6,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'رمز را فراموش کرده‌ام',
+              style: SadafType.style(
+                SadafType.title,
+                FontWeight.w800,
+                color: SadafColor.ink,
+              ),
+            ),
+            const SizedBox(height: SadafSpace.s3),
+            Text(
+              'رمز ورود قابل بازیابی نیست؛ داده‌های این دستگاه با '
+              'همان رمز قفل شده‌اند. اگر اثر انگشت فعال است با آن '
+              'وارد شوید. وگرنه تنها راه، پاک کردن داده برنامه از '
+              'تنظیمات گوشی و شروع دوباره است؛ بعد از آن با حساب '
+              'کاربری و کلید بازیابی، داده همگام‌سازی‌شده برمی‌گردد '
+              'یا فایل پشتیبان را بازیابی می‌کنید. پیش از پاک کردن '
+              'مطمئن شوید کلید بازیابی یا فایل پشتیبان را دارید، '
+              'وگرنه داده‌ها از دست می‌روند.',
+              style: SadafType.style(
+                SadafType.body,
+                FontWeight.w500,
+                color: SadafColor.ink2,
+              ),
+            ),
+          ],
         ),
       ),
     );

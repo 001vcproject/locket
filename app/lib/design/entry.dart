@@ -106,20 +106,30 @@ class SadafLocketOpensRoute extends PageRouteBuilder<void> {
                 (t / 0.45).clamp(0.0, 1.0),
               );
               final holeT = ((t * 900 - 180) / 620).clamp(0.0, 1.0);
-              final hole = Curves.easeOutCubic.transform(holeT) * 900;
               final size = MediaQuery.sizeOf(context);
               // Emblem centre on the lock page (approx. layout).
               final centre = Offset(size.width / 2, size.height * 0.24);
+              // Audit M1: radius reaches the farthest corner at
+              // any window size, so corners never pop at the end.
+              final maxRadius = [
+                centre.distance,
+                (centre - Offset(size.width, 0)).distance,
+                (centre - Offset(0, size.height)).distance,
+                (centre - Offset(size.width, size.height)).distance,
+              ].reduce((a, b) => a > b ? a : b);
+              final hole = Curves.easeOutCubic.transform(holeT) * maxRadius;
               return Stack(
                 fit: StackFit.expand,
                 children: [
                   child,
-                  ClipPath(
-                    clipper: _HoleClipper(centre: centre, radius: hole),
-                    child: SadafAmbient(
-                      child: Align(
-                        alignment: const Alignment(0, -0.52),
-                        child: SadafEmblem(open: hinge),
+                  IgnorePointer(
+                    child: ClipPath(
+                      clipper: _HoleClipper(centre: centre, radius: hole),
+                      child: SadafAmbient(
+                        child: Align(
+                          alignment: const Alignment(0, -0.52),
+                          child: SadafEmblem(open: hinge),
+                        ),
                       ),
                     ),
                   ),

@@ -125,7 +125,7 @@ void main() {
     expect(find.bySemanticsLabel(RegExp('۵۰٬۱۱۵٬۰۰۰')), findsOneWidget);
     expect(find.text('فرستنده پیامک جدید'), findsOneWidget);
     expect(find.textContaining('۱ از ۲'), findsOneWidget);
-    expect(find.text('خلاصه این ماه'), findsOneWidget);
+    expect(find.text('خلاصه این ماه (تومان)'), findsOneWidget);
     for (final label in ['واریز', 'برداشت', 'مانده ماه']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }

@@ -14,7 +14,7 @@ Source of truth for values: `tokens.json` (exported from `prototype/redesign/src
 
 ## Colour
 `c-bg` #EEF1F8. Ambient: four radial fields, fixed, never animated: 420px at (top -150, right -140) `c-amb1`; 460px at (top 90, left -230) `c-amb2`; 430px at (top 420, right -190) `c-amb3`; 400px at (bottom -190, left -110) `c-amb4`; each fades from the colour to transparent at its radius.
-Text: `c-ink` primary, `c-ink2` and `c-ink3` secondary. `c-accent` for the one primary action; `c-accent-text` for links and selected labels. `c-pos` income/success, `c-neg` expense errors and destructive, `c-warn` needs attention. Never use colour alone: income has «+», expense «−».
+Text: `c-ink` primary, `c-ink2` secondary, `c-ink3` tertiary (lighter, AA on surface; R-095 split it from ink2). `c-accent` for the one primary action; `c-accent-text` for links and selected labels. `c-pos` income/success, `c-neg` expense errors and destructive, `c-warn` needs attention. Never use colour alone: income has «+», expense «−».
 Bank cards: `bank-1`…`bank-6`, 140° gradients, white text.
 
 ## Type
@@ -36,7 +36,7 @@ All glass: saturation 170%, 1.5px inner top rim `c-rim`, 1px outer edge `c-edge`
 Glass intensity (Settings → ظاهر): 0..100, linear between the pairs in `glassIntensity`; default is the CSS value.
 
 ## Contrast (computed, worst backdrop; not measured on a device)
-| Case | c-ink | c-ink2 / c-ink3 |
+| Case | c-ink | c-ink2 (c-ink3 tertiary) |
 |---|---|---|
 | Bare ambient | 8.09 | 5.03 |
 | Hero glass at clearest (.40) | ≥10.8 | ≥6.7 |

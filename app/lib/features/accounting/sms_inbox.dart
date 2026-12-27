@@ -45,11 +45,18 @@ class RawSms {
     required this.sender,
     required this.body,
     required this.receivedAt,
+    this.inboxId,
   });
 
   final String sender;
   final String body;
   final DateTime receivedAt;
+
+  /// Native background-inbox file id (audit M9 two-phase drain):
+  /// the file is deleted only after Dart acks successful
+  /// processing, so a crash mid-process redelivers instead of
+  /// losing the message. Null for import/catch-up reads.
+  final String? inboxId;
 
   Map<String, Object?> toJson() => {
     'sender': sender,
@@ -60,6 +67,7 @@ class RawSms {
   factory RawSms.fromJson(Map<String, Object?> json) => RawSms(
     sender: json['sender'] as String? ?? '',
     body: json['body'] as String? ?? '',
+    inboxId: json['id'] as String?,
     receivedAt: DateTime.fromMillisecondsSinceEpoch(
       (json['receivedAt'] as num?)?.toInt() ?? 0,
       isUtc: true,
@@ -560,8 +568,10 @@ class SmsPlatform {
     }
   }
 
-  /// Decrypts and clears the native background inbox. Returns an
-  /// empty list when there is nothing (or no platform support).
+  /// Decrypts the native background inbox WITHOUT deleting it
+  /// (audit M9). Call [ackInbox] with the ids after processing
+  /// succeeds; unacked entries redeliver next unlock and
+  /// fingerprint dedupe keeps recording exactly-once.
   Future<List<RawSms>> drainInbox() async {
     try {
       final raw = await _channel.invokeListMethod<Object?>('drainInbox');
@@ -574,6 +584,16 @@ class SmsPlatform {
       return const [];
     } on PlatformException {
       return const [];
+    }
+  }
+
+  /// Deletes native inbox entries Dart has processed (audit M9).
+  Future<void> ackInbox(List<String> ids) async {
+    if (ids.isEmpty) return;
+    try {
+      await _channel.invokeMethod<void>('ackInbox', {'ids': ids});
+    } catch (_) {
+      // Best effort: unacked entries redeliver and dedupe.
     }
   }
 

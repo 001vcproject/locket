@@ -135,6 +135,9 @@ class SadafSpringValue extends ChangeNotifier {
         velocity ?? _controller.velocity,
         // MOTION.md rest condition: |x-target| < .05, |v| < .05.
         tolerance: const Tolerance(distance: 0.05, velocity: 0.05),
+        // Audit M5: land exactly on the target so digit columns
+        // rest aligned and do not re-animate on every rebuild.
+        snapToEnd: true,
       ),
     );
   }
@@ -163,6 +166,74 @@ abstract final class SadafHaptic {
   static void success() => HapticFeedback.mediumImpact();
 }
 
+/// Owns a [CurvedAnimation] and disposes it with the widget
+/// (audit M2: creating one in a transition builder leaks a
+/// status listener on the parent animation every rebuild).
+class SadafCurvedBuilder extends StatefulWidget {
+  const SadafCurvedBuilder({
+    super.key,
+    required this.parent,
+    required this.curve,
+    this.reverseCurve,
+    this.extra,
+    required this.builder,
+    this.child,
+  });
+  final Animation<double> parent;
+  final Curve curve;
+  final Curve? reverseCurve;
+  final Listenable? extra;
+  final Widget Function(BuildContext context, double value, Widget? child)
+  builder;
+  final Widget? child;
+  @override
+  State<SadafCurvedBuilder> createState() => _SadafCurvedBuilderState();
+}
+
+class _SadafCurvedBuilderState extends State<SadafCurvedBuilder> {
+  late CurvedAnimation _curved;
+
+  @override
+  void initState() {
+    super.initState();
+    _curved = CurvedAnimation(
+      parent: widget.parent,
+      curve: widget.curve,
+      reverseCurve: widget.reverseCurve,
+    );
+  }
+
+  @override
+  void didUpdateWidget(SadafCurvedBuilder old) {
+    super.didUpdateWidget(old);
+    if (old.parent != widget.parent ||
+        old.curve != widget.curve ||
+        old.reverseCurve != widget.reverseCurve) {
+      _curved.dispose();
+      _curved = CurvedAnimation(
+        parent: widget.parent,
+        curve: widget.curve,
+        reverseCurve: widget.reverseCurve,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: widget.extra == null
+        ? _curved
+        : Listenable.merge([_curved, widget.extra!]),
+    builder: (context, child) => widget.builder(context, _curved.value, child),
+    child: widget.child,
+  );
+}
+
 /// Push transition (everyday motion, R-094 part 3): the page is
 /// an opaque sheet that slides in from the left over 300ms
 /// (RTL push, iOS character); popping slides it back out,
@@ -187,15 +258,13 @@ class SadafPageTransitions extends PageTransitionsBuilder {
     Widget child,
   ) {
     if (sadafReduceMotion(context)) return child;
-    final curved = CurvedAnimation(
+    return SadafCurvedBuilder(
       parent: animation,
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
-    );
-    return AnimatedBuilder(
-      animation: Listenable.merge([curved, secondaryAnimation]),
-      builder: (context, child) {
-        final t = curved.value.clamp(0.0, 1.0);
+      extra: secondaryAnimation,
+      builder: (context, curvedValue, child) {
+        final t = curvedValue.clamp(0.0, 1.0);
         final covered = secondaryAnimation.value.clamp(0.0, 1.0);
         final width = MediaQuery.sizeOf(context).width;
         return Transform.translate(
@@ -292,15 +361,12 @@ class SadafAddMorphRoute<T> extends PageRouteBuilder<T> {
           // Morph spring (300/31) shape approximated on the
           // route clock: fast start, soft settle, no overshoot
           // past full screen.
-          final morph = CurvedAnimation(
+          return SadafCurvedBuilder(
             parent: animation,
             curve: const Cubic(0.33, 0.0, 0.2, 1.0),
             reverseCurve: const Cubic(0.55, 0.0, 0.85, 0.4),
-          );
-          return AnimatedBuilder(
-            animation: morph,
-            builder: (context, _) {
-              final t = morph.value.clamp(0.0, 1.0);
+            builder: (context, morphValue, _) {
+              final t = morphValue.clamp(0.0, 1.0);
               final rect = Rect.lerp(source, full, t)!;
               final radius = (source.shortestSide / 2) * (1 - t);
               // Content fades in over the last 160 ms.

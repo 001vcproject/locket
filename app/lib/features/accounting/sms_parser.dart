@@ -549,8 +549,23 @@ class BankIdentification {
   final bool confident;
 }
 
+/// True for a personal Iranian mobile number in any common form
+/// (09..., +989..., 00989..., 989..., Persian digits, spaces or
+/// dashes). Banks send from short codes / alphanumeric IDs, never
+/// from a personal mobile, so such a sender can never be a
+/// confident bank identification (audit C2: fake-deposit SMS).
+bool isPersonalMobileSender(String? sender) {
+  if (sender == null) return false;
+  var digits = normalizeSmsText(sender).replaceAll(RegExp(r'[\s\-()]'), '');
+  digits = digits.replaceAll('+', '');
+  return RegExp(r'^(?:0098|98|0)9\d{9}$').hasMatch(digits);
+}
+
 BankIdentification identifyBankConfidently({String? sender, String? body}) {
   final guess = identifyBank(sender: sender, body: body);
+  if (isPersonalMobileSender(sender)) {
+    return BankIdentification(guess, confident: false);
+  }
   final senderMatches = (sender == null || sender.trim().isEmpty)
       ? const <BankId, String>{}
       : _senderBankMatches(sender);

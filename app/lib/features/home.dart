@@ -440,7 +440,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                         ),
                         const SizedBox(height: SadafSpace.s5),
                         _sectionHeader(
-                          'خلاصه این ماه',
+                          'خلاصه این ماه (تومان)',
                           actionLabel: 'گزارش ماه',
                           onAction: () => _push(
                             MonthlyReportPage(database: widget.database),
@@ -615,23 +615,19 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
           ),
         ),
       ),
-      Semantics(
-        button: true,
-        label: actionLabel,
-        child: GestureDetector(
-          onTap: onAction,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: SadafSpace.s2,
-              vertical: SadafSpace.s1,
-            ),
-            child: Text(
-              actionLabel,
-              style: SadafType.style(
-                SadafType.sm,
-                FontWeight.w600,
-                color: SadafColor.accentText,
-              ),
+      SadafPressable(
+        onTap: onAction,
+        semanticLabel: actionLabel,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: SadafSize.tap),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: SadafSpace.s2),
+          child: Text(
+            actionLabel,
+            style: SadafType.style(
+              SadafType.sm,
+              FontWeight.w600,
+              color: SadafColor.accentText,
             ),
           ),
         ),
@@ -661,27 +657,24 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                   ),
                 ),
               ),
-              Semantics(
-                button: true,
-                toggled: hidden,
-                label: hidden
+              SadafPressable(
+                semanticLabel: hidden
                     ? 'موجودی کل، مبالغ پنهان است؛ نمایش مبالغ'
                     : 'موجودی کل؛ پنهان کردن مبالغ',
-                child: GestureDetector(
-                  onTap: () {
-                    SadafHaptic.tick();
-                    hideAmountsSetting.value = !hidden;
-                  },
-                  child: SizedBox(
-                    width: SadafSize.tap,
-                    height: SadafSize.tap,
-                    child: Icon(
-                      hidden
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
-                      size: SadafSize.icon,
-                      color: SadafColor.ink2,
-                    ),
+                selected: hidden,
+                onTap: () {
+                  SadafHaptic.tick();
+                  hideAmountsSetting.value = !hidden;
+                },
+                child: SizedBox(
+                  width: SadafSize.tap,
+                  height: SadafSize.tap,
+                  child: Icon(
+                    hidden
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                    size: SadafSize.icon,
+                    color: SadafColor.ink2,
                   ),
                 ),
               ),

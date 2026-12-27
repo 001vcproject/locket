@@ -73,7 +73,11 @@ class _SadafDigitRollState extends State<SadafDigitRoll>
   Widget build(BuildContext context) {
     final reduce = sadafReduceMotion(context);
     final chars = _clean.split('');
-    final cell = widget.fontSize * 1.3;
+    // Audit H3: measure and size cells with the active text
+    // scaler, or large-text settings clip/overlap the digits.
+    final scaler = MediaQuery.textScalerOf(context);
+    final scaledFont = scaler.scale(widget.fontSize);
+    final cell = scaledFont * 1.3;
     final style = SadafType.style(
       widget.fontSize,
       widget.fontWeight,
@@ -93,6 +97,7 @@ class _SadafDigitRollState extends State<SadafDigitRoll>
           style: style,
         ),
         textDirection: TextDirection.ltr,
+        textScaler: scaler,
       )..layout();
       digitWidths.add(painter.width);
       if (painter.width > cellWidth) cellWidth = painter.width;

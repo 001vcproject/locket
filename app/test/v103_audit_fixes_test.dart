@@ -88,13 +88,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    // Button plus swipe-action label per pending sender.
-    expect(find.text('تأیید'), findsNWidgets(4));
-    expect(find.text('رد'), findsNWidgets(4));
-    await tester.tap(find.text('تأیید').at(1));
+    // One button per pending sender. Swipe-action labels only
+    // appear mid-drag since R-095/C1 (the revealed label must
+    // match the executed action), not at rest.
+    expect(find.text('تأیید'), findsNWidgets(2));
+    expect(find.text('رد'), findsNWidgets(2));
+    await tester.tap(find.text('تأیید').first);
     await tester.pumpAndSettle();
     expect(pendingSmsSenders.value, 1);
-    await tester.tap(find.text('رد').at(1));
+    await tester.tap(find.text('رد').first);
     await tester.pumpAndSettle();
     expect(pendingSmsSenders.value, 0);
     expect(find.text('فرستنده‌ای در انتظار تأیید نیست.'), findsOneWidget);

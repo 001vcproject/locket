@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, MethodChannel;
 
 import '../../core/settings.dart';
 
@@ -273,11 +276,32 @@ class VaultClipboard {
   VaultClipboard({
     Future<String?> Function()? read,
     Future<void> Function(String value)? write,
+    Future<bool> Function()? nativeClear,
   }) : _read = read ?? _platformRead,
-       _write = write ?? _platformWrite;
+       _write = write ?? _platformWrite,
+       // Injected read/write (tests, fakes) are authoritative:
+       // the native channel only joins the default platform
+       // path, never overrides an injected clipboard.
+       _nativeClear =
+           nativeClear ??
+           ((read == null && write == null)
+               ? _platformClear
+               : () async => false);
 
   final Future<String?> Function() _read;
   final Future<void> Function(String value) _write;
+
+  /// Native clear that needs no clipboard read (audit C3).
+  /// Returns true when the platform handled it (our clip was
+  /// still current and is now gone, or a newer user copy was
+  /// left alone); false falls back to read-compare.
+  final Future<bool> Function() _nativeClear;
+
+  static const _channel = MethodChannel('ir.locket.locket/clipboard');
+
+  static bool get _nativeSupported =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.windows;
   Timer? _timer;
   String? _pendingValue;
   Future<void>? _inFlightWrite;
@@ -285,8 +309,29 @@ class VaultClipboard {
   static Future<String?> _platformRead() async =>
       (await Clipboard.getData(Clipboard.kTextPlain))?.text;
 
-  static Future<void> _platformWrite(String value) =>
-      Clipboard.setData(ClipboardData(text: value));
+  static Future<void> _platformWrite(String value) async {
+    // Audit C3: native sensitive copy (Android EXTRA_IS_SENSITIVE
+    // hides the preview; Windows excludes history/cloud). Falls
+    // back to the plain clipboard where the channel is absent.
+    if (_nativeSupported) {
+      try {
+        await _channel.invokeMethod<void>('copySensitive', value);
+        return;
+      } catch (_) {
+        // Fall through to the plain clipboard.
+      }
+    }
+    await Clipboard.setData(ClipboardData(text: value));
+  }
+
+  static Future<bool> _platformClear() async {
+    if (!_nativeSupported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('clearSensitive') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   bool get clearPending => _timer?.isActive ?? false;
 
@@ -319,6 +364,10 @@ class VaultClipboard {
     _pendingValue = null;
     if (value == null) return;
     try {
+      // Audit C3: native clear first (no read needed, works
+      // while another app has focus); read-compare is the
+      // fallback for platforms without the channel.
+      if (await _nativeClear()) return;
       if (await _read() == value) await _write('');
     } catch (_) {
       // Clipboard unavailable (platform quirk): nothing safe to

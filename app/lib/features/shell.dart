@@ -213,7 +213,7 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
         final clock = _backgroundClock;
         _backgroundClock = null;
         if (clock != null && clock.elapsed >= _autoLock.duration) {
-          _lockNow();
+          _lockNow(clearClipboard: false);
         } else {
           // Back in front (step 9.3): due items may have landed
           // while minimized, especially on Windows where there
@@ -244,21 +244,25 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
     if (_backgroundClock != null) return;
     _backgroundClock = Stopwatch()..start();
     if (_autoLock.duration == Duration.zero) {
-      _lockNow();
+      _lockNow(clearClipboard: false);
       return;
     }
     _autoLockTimer?.cancel();
     _autoLockTimer = Timer(_autoLock.duration, _lockNow);
   }
 
-  Future<void> _lockNow() async {
+  Future<void> _lockNow({bool clearClipboard = true}) async {
     if (_locking || !mounted) return;
     _locking = true;
     _autoLockTimer?.cancel();
     // Stop every engine, including manual account-page runs (8.6),
     // and clear any copied secret still on the clipboard.
     SyncEngine.stopAll();
-    unawaited(vaultClipboard.clearNow());
+    // Audit H9: an auto-lock caused by switching windows must not
+    // wipe a just-copied secret before it can be pasted; the
+    // clipboard's own timed clear still applies. Manual lock
+    // (button / Ctrl+L) clears immediately.
+    if (clearClipboard) unawaited(vaultClipboard.clearNow());
     // Navigate first (8.6): the unlocked UI must not stay visible
     // and interactive while settings flush and the DB closes.
     // Remove every route below the PIN page (phase-7 audit):
@@ -533,22 +537,25 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
               body: Row(
                 children: [
                   if (wide)
-                    ValueListenableBuilder<int>(
-                      valueListenable: pendingSmsSenders,
-                      builder: (_, _, _) => ValueListenableBuilder<int>(
-                        valueListenable: dueReminders,
-                        builder: (_, _, _) => SadafSideRail(
-                          items: _items,
-                          selectedIndex: _tab,
-                          onSelected: _selectTab,
-                          badges: [
-                            0,
-                            pendingSmsSenders.value + openDiscrepancies.value,
-                            dueReminders.value + dueObligations.value,
-                            0,
-                            accountingAlertCount,
-                          ],
-                        ),
+                    AnimatedBuilder(
+                      animation: Listenable.merge([
+                        pendingSmsSenders,
+                        openDiscrepancies,
+                        dueReminders,
+                        dueObligations,
+                        linkSuggestions,
+                      ]),
+                      builder: (_, _) => SadafSideRail(
+                        items: _items,
+                        selectedIndex: _tab,
+                        onSelected: _selectTab,
+                        badges: [
+                          0,
+                          pendingSmsSenders.value + openDiscrepancies.value,
+                          dueReminders.value + dueObligations.value,
+                          0,
+                          accountingAlertCount,
+                        ],
                       ),
                     )
                   else
@@ -558,22 +565,25 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
               ),
               bottomNavigationBar: wide
                   ? null
-                  : ValueListenableBuilder<int>(
-                      valueListenable: pendingSmsSenders,
-                      builder: (_, _, _) => ValueListenableBuilder<int>(
-                        valueListenable: dueReminders,
-                        builder: (_, _, _) => SadafTabBar(
-                          selectedIndex: _tab,
-                          onSelected: _selectTab,
-                          items: _items,
-                          badges: [
-                            0,
-                            pendingSmsSenders.value + openDiscrepancies.value,
-                            dueReminders.value + dueObligations.value,
-                            0,
-                            accountingAlertCount,
-                          ],
-                        ),
+                  : AnimatedBuilder(
+                      animation: Listenable.merge([
+                        pendingSmsSenders,
+                        openDiscrepancies,
+                        dueReminders,
+                        dueObligations,
+                        linkSuggestions,
+                      ]),
+                      builder: (_, _) => SadafTabBar(
+                        selectedIndex: _tab,
+                        onSelected: _selectTab,
+                        items: _items,
+                        badges: [
+                          0,
+                          pendingSmsSenders.value + openDiscrepancies.value,
+                          dueReminders.value + dueObligations.value,
+                          0,
+                          accountingAlertCount,
+                        ],
                       ),
                     ),
             );

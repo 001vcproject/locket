@@ -290,7 +290,7 @@ class _PassphraseSheetState extends State<_PassphraseSheet> {
         16,
         4,
         16,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
+        20,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,

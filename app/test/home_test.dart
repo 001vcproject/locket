@@ -30,7 +30,7 @@ void main() {
     expect(find.bySemanticsLabel('اعلان‌ها، ۰ مورد'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('۵۰٬۱۱۵٬۰۰۰')), findsOneWidget);
     for (final label in [
-      'خلاصه این ماه',
+      'خلاصه این ماه (تومان)',
       'واریز',
       'برداشت',
       'مانده ماه',

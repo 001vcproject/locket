@@ -270,24 +270,23 @@ class _AccountsPageState extends State<AccountsPage> {
                     title: view.title,
                     caption: hidden ? 'حساب ••••' : view.tailLine,
                     icon: Icons.account_balance_outlined,
-                    trailing: Semantics(
-                      button: true,
-                      label: 'نمایش ${view.title}',
-                      child: GestureDetector(
-                        onTap: () =>
-                            _service?.setHidden(view.account.id, false),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: SadafSpace.s2,
-                            vertical: SadafSpace.s2,
-                          ),
-                          child: Text(
-                            'نمایش',
-                            style: sadafText(
-                              SadafType.sm,
-                              FontWeight.w700,
-                              SadafColor.accentText,
-                            ),
+                    trailing: SadafPressable(
+                      semanticLabel: 'نمایش ${view.title}',
+                      onTap: () => _service?.setHidden(view.account.id, false),
+                      child: Container(
+                        constraints: const BoxConstraints(
+                          minHeight: SadafSize.tap,
+                        ),
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: SadafSpace.s2,
+                        ),
+                        child: Text(
+                          'نمایش',
+                          style: sadafText(
+                            SadafType.sm,
+                            FontWeight.w700,
+                            SadafColor.accentText,
                           ),
                         ),
                       ),
@@ -314,17 +313,12 @@ class _AccountsPageState extends State<AccountsPage> {
   ) {
     final to = toContext.widget as Hero;
     if (sadafReduceMotion(context)) return to.child;
-    final curved = CurvedAnimation(
+    return SadafCurvedBuilder(
       parent: animation,
       curve: const Cubic(0.32, 0.72, 0, 1),
       reverseCurve: const Cubic(0.32, 0.72, 0, 1),
-    );
-    return AnimatedBuilder(
-      animation: curved,
-      builder: (_, child) => Opacity(
-        opacity: (0.35 + 0.65 * curved.value).clamp(0, 1),
-        child: child,
-      ),
+      builder: (_, value, child) =>
+          Opacity(opacity: (0.35 + 0.65 * value).clamp(0, 1), child: child),
       child: to.child,
     );
   }

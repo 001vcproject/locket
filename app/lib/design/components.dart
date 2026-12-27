@@ -4,7 +4,10 @@
 // .45 with no input, Persian semantics labels, 48dp targets.
 import 'package:material_ui/material_ui.dart';
 
+import 'dart:async';
+
 import '../core/money.dart' show toPersianDigits;
+import 'motion.dart';
 import 'tokens.dart';
 
 /// Press dip + focus ring + disabled dimming shared by controls.
@@ -13,12 +16,14 @@ class SadafPressable extends StatefulWidget {
     super.key,
     required this.child,
     required this.onTap,
+    this.onLongPress,
     this.semanticLabel,
     this.radius = SadafRadius.pill,
     this.selected,
   });
   final Widget child;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final String? semanticLabel;
   final double radius;
   final bool? selected;
@@ -28,23 +33,77 @@ class SadafPressable extends StatefulWidget {
 
 class _SadafPressableState extends State<SadafPressable> {
   bool _down = false, _focused = false;
+  DateTime? _downAt;
+  Timer? _releaseTimer;
+
+  @override
+  void dispose() {
+    _releaseTimer?.cancel();
+    super.dispose();
+  }
+
+  void _pressDown() {
+    _releaseTimer?.cancel();
+    _downAt = DateTime.now();
+    setState(() => _down = true);
+  }
+
+  void _pressUp() {
+    // Minimum 80 ms pressed state (audit M11): a very fast tap
+    // still shows the dip instead of flashing past it.
+    final held = _downAt == null
+        ? const Duration(milliseconds: 80)
+        : DateTime.now().difference(_downAt!);
+    final wait = const Duration(milliseconds: 80) - held;
+    if (wait <= Duration.zero) {
+      if (mounted) setState(() => _down = false);
+    } else {
+      _releaseTimer?.cancel();
+      _releaseTimer = Timer(wait, () {
+        if (mounted) setState(() => _down = false);
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
     final reduce = MediaQuery.disableAnimationsOf(context);
-    return Semantics(
-      button: true,
+    // Keyboard activation (audit C4): Enter/Space on the focused
+    // control must fire onTap, not just show the focus ring.
+    // FocusableActionDetector sits OUTSIDE Semantics so its focus
+    // node does not duplicate the button label.
+    return FocusableActionDetector(
       enabled: enabled,
-      selected: widget.selected,
-      label: widget.semanticLabel,
-      child: Focus(
-        canRequestFocus: enabled,
-        onFocusChange: (v) => setState(() => _focused = v),
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          },
+        ),
+        ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          },
+        ),
+      },
+      onShowFocusHighlight: (v) => setState(() => _focused = v),
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        selected: widget.selected,
+        label: widget.semanticLabel,
+        // No Semantics.onTap: GestureDetector below already
+        // contributes the tap action; both would duplicate the
+        // semantics node.
         child: GestureDetector(
           onTap: widget.onTap,
-          onTapDown: enabled ? (_) => setState(() => _down = true) : null,
-          onTapUp: enabled ? (_) => setState(() => _down = false) : null,
-          onTapCancel: enabled ? () => setState(() => _down = false) : null,
+          onLongPress: widget.onLongPress,
+          onTapDown: enabled ? (_) => _pressDown() : null,
+          onTapUp: enabled ? (_) => _pressUp() : null,
+          onTapCancel: enabled ? _pressUp : null,
           child: AnimatedScale(
             scale: _down && !reduce ? SadafMotionToken.pressScale : 1,
             duration: reduce
@@ -519,28 +578,25 @@ class SadafSegmented extends StatelessWidget {
                 children: [
                   for (var i = 0; i < n; i++)
                     Expanded(
-                      child: Semantics(
-                        button: true,
+                      child: SadafPressable(
+                        onTap: () => onSelected(i),
+                        semanticLabel: labels[i],
                         selected: i == selectedIndex,
-                        label: labels[i],
-                        child: GestureDetector(
-                          onTap: () => onSelected(i),
-                          child: Container(
-                            constraints: const BoxConstraints(
-                              minHeight: SadafSize.chip,
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              labels[i],
-                              style: _t(
-                                SadafType.body,
-                                i == selectedIndex
-                                    ? FontWeight.w800
-                                    : FontWeight.w500,
-                                i == selectedIndex
-                                    ? SadafColor.accentText
-                                    : SadafColor.ink2,
-                              ),
+                        child: Container(
+                          constraints: const BoxConstraints(
+                            minHeight: SadafSize.tap,
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            labels[i],
+                            style: _t(
+                              SadafType.body,
+                              i == selectedIndex
+                                  ? FontWeight.w800
+                                  : FontWeight.w500,
+                              i == selectedIndex
+                                  ? SadafColor.accentText
+                                  : SadafColor.ink2,
                             ),
                           ),
                         ),
@@ -573,8 +629,9 @@ class SadafSwitch extends StatelessWidget {
       toggled: value,
       enabled: enabled,
       label: label,
-      child: GestureDetector(
+      child: SadafPressable(
         onTap: enabled ? () => onChanged!(!value) : null,
+        semanticLabel: label,
         child: Opacity(
           opacity: enabled ? 1 : 0.45,
           child: SizedBox(
@@ -674,6 +731,37 @@ class SadafList extends StatelessWidget {
             if (i > 0) const Divider(height: 1, color: SadafColor.line),
             children[i],
           ],
+        ],
+      ),
+    ),
+  );
+}
+
+/// Lazy grouped list (audit M10): same surface as [SadafList]
+/// but rows build only when scrolled into view.
+class SadafSliverList extends StatelessWidget {
+  const SadafSliverList({
+    super.key,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+  final int itemCount;
+  final Widget Function(BuildContext context, int index) itemBuilder;
+  @override
+  Widget build(BuildContext context) => DecoratedSliver(
+    decoration: BoxDecoration(
+      color: SadafColor.surface,
+      borderRadius: BorderRadius.circular(SadafRadius.lg),
+      border: Border.all(color: SadafColor.edge),
+      boxShadow: const [SadafShadow.surface],
+    ),
+    sliver: SliverList.builder(
+      itemCount: itemCount,
+      itemBuilder: (context, i) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (i > 0) const Divider(height: 1, color: SadafColor.line),
+          itemBuilder(context, i),
         ],
       ),
     ),
@@ -780,8 +868,12 @@ class SadafRow extends StatelessWidget {
   }
 }
 
-/// Swipe row: drag right reveals green «انجام شد», drag left red
-/// «تعویق یک ساعت»; commit at 96px, resistance x0.2 with no action.
+/// Swipe row: drag right reveals green «انجام شد» on the left,
+/// drag left reveals red «تعویق یک ساعت» on the right; commit at
+/// 96px, resistance x0.2 with no action. The revealed label always
+/// matches the action that will run (audit C1: the old two-half
+/// RTL background showed the opposite label). Return is the card
+/// spring with the finger's release velocity (audit M11).
 /// Buttons/menus remain the accessible path in owning screens.
 class SadafSwipeRow extends StatefulWidget {
   const SadafSwipeRow({
@@ -801,68 +893,81 @@ class SadafSwipeRow extends StatefulWidget {
   State<SadafSwipeRow> createState() => _SadafSwipeRowState();
 }
 
-class _SadafSwipeRowState extends State<SadafSwipeRow> {
-  double _dx = 0;
-  void _end() {
-    if (_dx >= 96) widget.onDone?.call();
-    if (_dx <= -96) widget.onSnooze?.call();
-    setState(() => _dx = 0);
+class _SadafSwipeRowState extends State<SadafSwipeRow>
+    with SingleTickerProviderStateMixin {
+  late final SadafSpringValue _dx = SadafSpringValue(
+    vsync: this,
+    initial: 0,
+    spring: SadafSpring.card,
+  );
+  bool _crossed = false;
+
+  @override
+  void dispose() {
+    _dx.dispose();
+    super.dispose();
+  }
+
+  void _end(double velocity) {
+    final dx = _dx.value;
+    if (dx >= 96) widget.onDone?.call();
+    if (dx <= -96) widget.onSnooze?.call();
+    _crossed = false;
+    _dx.animateTo(0, velocity: velocity);
   }
 
   @override
-  Widget build(BuildContext context) => ClipRect(
-    child: Stack(
-      children: [
-        Positioned.fill(
-          child: Row(
+  Widget build(BuildContext context) {
+    _dx.reduceMotion = sadafReduceMotion(context);
+    return ClipRect(
+      child: AnimatedBuilder(
+        animation: _dx,
+        builder: (context, _) {
+          final dx = _dx.value;
+          final revealingDone = dx > 0;
+          return Stack(
             children: [
-              Expanded(
-                child: Container(
-                  color: SadafColor.pos,
-                  alignment: AlignmentDirectional.centerStart,
-                  padding: const EdgeInsetsDirectional.only(start: 16),
-                  child: Text(
-                    widget.doneLabel,
-                    style: _t(SadafType.body, FontWeight.w700, SadafColor.on),
+              if (dx != 0)
+                Positioned.fill(
+                  child: Container(
+                    color: revealingDone ? SadafColor.pos : SadafColor.neg,
+                    alignment: revealingDone
+                        ? Alignment.centerLeft
+                        : Alignment.centerRight,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      revealingDone ? widget.doneLabel : widget.snoozeLabel,
+                      style: _t(SadafType.body, FontWeight.w700, SadafColor.on),
+                    ),
                   ),
                 ),
-              ),
-              Expanded(
-                child: Container(
-                  color: SadafColor.neg,
-                  alignment: AlignmentDirectional.centerEnd,
-                  padding: const EdgeInsetsDirectional.only(end: 16),
-                  child: Text(
-                    widget.snoozeLabel,
-                    style: _t(SadafType.body, FontWeight.w700, SadafColor.on),
-                  ),
+              GestureDetector(
+                onHorizontalDragStart: (_) => _dx.stop(),
+                onHorizontalDragUpdate: (d) {
+                  var next = _dx.value + d.delta.dx;
+                  if ((next > 0 && widget.onDone == null) ||
+                      (next < 0 && widget.onSnooze == null)) {
+                    next = _dx.value + d.delta.dx * 0.2;
+                  }
+                  next = next.clamp(-160, 160);
+                  final crossed = next.abs() >= 96;
+                  if (crossed && !_crossed) SadafHaptic.tick();
+                  _crossed = crossed;
+                  _dx.jumpTo(next);
+                },
+                onHorizontalDragEnd: (d) => _end(d.velocity.pixelsPerSecond.dx),
+                onHorizontalDragCancel: () => _end(0),
+                child: Transform.translate(
+                  offset: Offset(dx, 0),
+                  child: ColoredBox(color: SadafColor.row, child: widget.child),
                 ),
               ),
             ],
-          ),
-        ),
-        GestureDetector(
-          onHorizontalDragUpdate: (d) => setState(() {
-            var next = _dx + d.delta.dx;
-            if ((next > 0 && widget.onDone == null) ||
-                (next < 0 && widget.onSnooze == null)) {
-              next = _dx + d.delta.dx * 0.2;
-            }
-            _dx = next.clamp(-160, 160);
-          }),
-          onHorizontalDragEnd: (_) => _end(),
-          onHorizontalDragCancel: _end,
-          child: AnimatedContainer(
-            duration: _dx == 0 ? SadafMotionToken.mid : Duration.zero,
-            curve: SadafMotionToken.easeOut,
-            transform: Matrix4.translationValues(_dx, 0, 0),
-            color: SadafColor.row,
-            child: widget.child,
-          ),
-        ),
-      ],
-    ),
-  );
+          );
+        },
+      ),
+    );
+  }
 }
 
 class SadafBanner extends StatelessWidget {

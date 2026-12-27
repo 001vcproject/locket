@@ -409,6 +409,8 @@ void main() {
       await tester.tap(find.text('رستوران بامداد'));
       await tester.pumpAndSettle();
       expect(find.text('دلیل'), findsOneWidget);
+      await tester.ensureVisible(find.text('خرید روزانه و خواربار'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('خرید روزانه و خواربار'));
       await tester.pumpAndSettle();
       expect(

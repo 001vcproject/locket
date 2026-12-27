@@ -265,23 +265,22 @@ class AppLockService {
     if (until != null && until.isAfter(now)) {
       throw PinLockoutException(until.difference(now));
     }
+    // Audit H1: persist the incremented counter and provisional
+    // lockout BEFORE the expensive Argon2 unwrap, so killing the
+    // app mid-attempt cannot erase the attempt from the count.
+    final attempts = record.failedAttempts + 1;
+    final lockout = lockoutForAttempt(attempts);
+    await _writeRecord(
+      record.copyWith(
+        failedAttempts: attempts,
+        lockedUntil: _now().add(lockout),
+      ),
+    );
     try {
       final deviceKey = await _unwrap(pin, record);
-      if (record.failedAttempts != 0 || record.lockedUntil != null) {
-        await _writeRecord(
-          record.copyWith(failedAttempts: 0, lockedUntil: null),
-        );
-      }
+      await _writeRecord(record.copyWith(failedAttempts: 0, lockedUntil: null));
       return base64Encode(deviceKey);
     } on SecretBoxAuthenticationError {
-      final attempts = record.failedAttempts + 1;
-      final lockout = lockoutForAttempt(attempts);
-      await _writeRecord(
-        record.copyWith(
-          failedAttempts: attempts,
-          lockedUntil: _now().add(lockout),
-        ),
-      );
       throw WrongPinException(lockout);
     }
   }

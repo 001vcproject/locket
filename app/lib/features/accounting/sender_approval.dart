@@ -187,6 +187,9 @@ class SenderApprovalService {
     required bool bankLikeTransaction,
   }) async {
     const no = (autoApproved: false, converted: 0);
+    // Audit C2: a personal mobile number never auto-approves,
+    // however bank-like the body reads (fake-deposit SMS).
+    if (isPersonalMobileSender(senderId)) return no;
     if (!confidentBank || !bankLikeTransaction || bank == BankId.unknown) {
       return no;
     }
@@ -261,6 +264,7 @@ class SenderApprovalService {
     )..where((t) => t.status.equals(SenderStatus.pending.name))).get();
     for (final sender in pending) {
       if (sender.bank == BankId.unknown.name) continue;
+      if (isPersonalMobileSender(sender.senderId)) continue;
       if (!await _autoApprovalAllowed(
         sender.bank,
         exceptSenderId: sender.senderId,

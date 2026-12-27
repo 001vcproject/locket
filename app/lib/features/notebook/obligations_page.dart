@@ -568,7 +568,7 @@ class _ObligationDetailPageState extends State<ObligationDetailPage> {
             SadafSpace.s5,
             0,
             SadafSpace.s5,
-            SadafSpace.s6 + MediaQuery.viewInsetsOf(context).bottom,
+            SadafSpace.s6,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,

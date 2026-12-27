@@ -39,9 +39,11 @@ class SadafGlassPanel extends StatelessWidget {
   );
 
   Widget _build(BuildContext context, bool reduceTransparency) {
+    // Audit M3: reduce-motion must not silently kill the glass;
+    // only the separate reduce-transparency setting (or high
+    // contrast) makes panels opaque.
     final reduce =
         reduceTransparency ||
-        MediaQuery.disableAnimationsOf(context) ||
         (MediaQuery.maybeOf(context)?.highContrast ?? false);
     final body = Container(
       padding: padding,
@@ -402,7 +404,7 @@ class _SadafTabBarState extends State<SadafTabBar>
     _edgeB.reduceMotion = reduce;
   }
 
-  void _moveLensTo(int index, {double velocity = 0}) {
+  void _moveLensTo(int index, {double? velocity}) {
     if (_width == 0) return;
     _syncReduce();
     final target = _centre(index);
@@ -857,7 +859,7 @@ Future<T?> showSadafSheet<T>(
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              height: 32,
+              height: SadafSize.tap,
               child: Stack(
                 children: [
                   Center(
@@ -879,8 +881,8 @@ Future<T?> showSadafSheet<T>(
                       tooltip: 'بستن',
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(
-                        minWidth: 40,
-                        minHeight: 32,
+                        minWidth: SadafSize.tap,
+                        minHeight: SadafSize.tap,
                       ),
                       icon: const Icon(Icons.close, size: 18),
                       color: SadafColor.ink2,
@@ -913,8 +915,15 @@ Future<T?> showSadafSheet<T>(
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: SadafColor.scrim,
+    // Audit H8: keyboard inset applied once here so field sheets
+    // are never covered by the keyboard.
     builder: (context) => Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      padding: EdgeInsets.fromLTRB(
+        8,
+        0,
+        8,
+        8 + MediaQuery.viewInsetsOf(context).bottom,
+      ),
       child: panel(context),
     ),
   );

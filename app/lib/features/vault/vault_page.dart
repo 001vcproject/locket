@@ -452,125 +452,144 @@ class _VaultPageState extends State<VaultPage> {
         totpEntries.isNotEmpty;
     return Stack(
       children: [
-        ListView(
+        // Audit M10: slivers so vault rows build lazily.
+        CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(16, 16, 16, wide ? 32 : 110),
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      'گاوصندوق',
-                      style: sadafText(SadafType.h, FontWeight.w800),
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              'گاوصندوق',
+                              style: sadafText(SadafType.h, FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                        SadafIconButton(
+                          icon: Icons.search,
+                          label: 'جست‌وجو',
+                          glass: true,
+                          onTap: _searchFocus.requestFocus,
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-                SadafIconButton(
-                  icon: Icons.search,
-                  label: 'جست‌وجو',
-                  glass: true,
-                  onTap: _searchFocus.requestFocus,
-                ),
-              ],
-            ),
-            const SizedBox(height: SadafSpace.s4),
-            TextField(
-              controller: _searchController,
-              focusNode: _searchFocus,
-              style: sadafText(SadafType.body, FontWeight.w500),
-              decoration: InputDecoration(
-                hintText: 'جست‌وجو در گاوصندوق',
-                hintStyle: sadafText(
-                  SadafType.body,
-                  FontWeight.w400,
-                  SadafColor.ink2,
-                ),
-                filled: true,
-                fillColor: SadafColor.field,
-                constraints: const BoxConstraints(minHeight: SadafSize.btn),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: SadafSpace.s4,
-                  vertical: SadafSpace.s3,
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(SadafRadius.md),
-                  borderSide: const BorderSide(color: SadafColor.fieldLine),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(SadafRadius.md),
-                  borderSide: const BorderSide(
-                    color: SadafColor.accent,
-                    width: 2,
-                  ),
-                ),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'پاک کردن جست‌وجو',
-                        icon: const Icon(Icons.close, size: 20),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _query = '');
-                          _reload();
-                        },
+                    const SizedBox(height: SadafSpace.s4),
+                    TextField(
+                      controller: _searchController,
+                      focusNode: _searchFocus,
+                      style: sadafText(SadafType.body, FontWeight.w500),
+                      decoration: InputDecoration(
+                        hintText: 'جست‌وجو در گاوصندوق',
+                        hintStyle: sadafText(
+                          SadafType.body,
+                          FontWeight.w400,
+                          SadafColor.ink2,
+                        ),
+                        filled: true,
+                        fillColor: SadafColor.field,
+                        constraints: const BoxConstraints(
+                          minHeight: SadafSize.btn,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: SadafSpace.s4,
+                          vertical: SadafSpace.s3,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(SadafRadius.md),
+                          borderSide: const BorderSide(
+                            color: SadafColor.fieldLine,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(SadafRadius.md),
+                          borderSide: const BorderSide(
+                            color: SadafColor.accent,
+                            width: 2,
+                          ),
+                        ),
+                        suffixIcon: _query.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'پاک کردن جست‌وجو',
+                                icon: const Icon(Icons.close, size: 20),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() => _query = '');
+                                  _reload();
+                                },
+                              ),
                       ),
-              ),
-              onChanged: (v) {
-                setState(() => _query = v.trim());
-                // Debounced (10.2): full list load per keystroke
-                // before; generation guard already drops stale.
-                _searchDebounce?.cancel();
-                _searchDebounce = Timer(
-                  const Duration(milliseconds: 250),
-                  _reload,
-                );
-              },
-            ),
-            const SizedBox(height: SadafSpace.s3),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final (filter, label) in _filters) ...[
-                    SadafChip(
-                      label: label,
-                      selected: _filter == filter,
-                      onTap: () {
-                        SadafHaptic.tick();
-                        setState(() => _filter = filter);
-                        _reload();
+                      onChanged: (v) {
+                        setState(() => _query = v.trim());
+                        // Debounced (10.2): full list load per keystroke
+                        // before; generation guard already drops stale.
+                        _searchDebounce?.cancel();
+                        _searchDebounce = Timer(
+                          const Duration(milliseconds: 250),
+                          _reload,
+                        );
                       },
                     ),
-                    const SizedBox(width: SadafSpace.s2),
+                    const SizedBox(height: SadafSpace.s3),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final (filter, label) in _filters) ...[
+                            SadafChip(
+                              label: label,
+                              selected: _filter == filter,
+                              onTap: () {
+                                SadafHaptic.tick();
+                                setState(() => _filter = filter);
+                                _reload();
+                              },
+                            ),
+                            const SizedBox(width: SadafSpace.s2),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: SadafSpace.s4),
+                    if (showStrip) ...[
+                      Text(
+                        'کدهای یک‌بارمصرف',
+                        style: sadafText(SadafType.title, FontWeight.w800),
+                      ),
+                      const SizedBox(height: SadafSpace.s3),
+                      _totpStrip(totpEntries),
+                      const SizedBox(height: SadafSpace.s4),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-            const SizedBox(height: SadafSpace.s4),
-            if (showStrip) ...[
-              Text(
-                'کدهای یک‌بارمصرف',
-                style: sadafText(SadafType.title, FontWeight.w800),
-              ),
-              const SizedBox(height: SadafSpace.s3),
-              _totpStrip(totpEntries),
-              const SizedBox(height: SadafSpace.s4),
-            ],
-            if (_loading)
-              const SadafSkeleton(bars: 3)
-            else if (_entries.isEmpty)
-              SadafEmptyState(
-                icon: _filter == VaultFilter.trash
-                    ? Icons.delete_outline
-                    : Icons.lock_outline,
-                message: _emptyMessage,
-              )
-            else
-              SadafList(
-                children: [for (final entry in _entries) _vaultRow(entry)],
-              ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, wide ? 32 : 110),
+              sliver: _loading
+                  ? const SliverToBoxAdapter(child: SadafSkeleton(bars: 3))
+                  : _entries.isEmpty
+                  ? SliverToBoxAdapter(
+                      child: SadafEmptyState(
+                        icon: _filter == VaultFilter.trash
+                            ? Icons.delete_outline
+                            : Icons.lock_outline,
+                        message: _emptyMessage,
+                      ),
+                    )
+                  : SadafSliverList(
+                      itemCount: _entries.length,
+                      itemBuilder: (_, i) => _vaultRow(_entries[i]),
+                    ),
+            ),
           ],
         ),
         Positioned(
@@ -590,7 +609,7 @@ class _VaultPageState extends State<VaultPage> {
   /// (never the seed); screenshot guard is already active on
   /// the vault tab.
   Widget _totpStrip(List<VaultEntry> codes) => SizedBox(
-    height: 140,
+    height: 144,
     child: ListView.separated(
       scrollDirection: Axis.horizontal,
       itemCount: codes.length,
@@ -599,60 +618,57 @@ class _VaultPageState extends State<VaultPage> {
         final e = codes[i];
         return SizedBox(
           width: 196,
-          child: Semantics(
-            button: true,
-            label: 'کپی کد یک‌بارمصرف ${e.item.title}',
-            child: GestureDetector(
-              onTap: () =>
-                  _copy(totpAt(e.totpConfig!, _freshNow).code, 'کد یک‌بارمصرف'),
-              child: Container(
-                padding: const EdgeInsets.all(SadafSpace.s4),
-                decoration: BoxDecoration(
-                  color: SadafColor.row,
-                  borderRadius: BorderRadius.circular(SadafRadius.lg),
-                  border: Border.all(color: SadafColor.edge),
-                  boxShadow: const [SadafShadow.surface],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      e.item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: sadafText(
-                        SadafType.sm,
-                        FontWeight.w600,
-                        SadafColor.ink2,
+          child: SadafPressable(
+            semanticLabel: 'کپی کد یک‌بارمصرف ${e.item.title}',
+            onTap: () =>
+                _copy(totpAt(e.totpConfig!, _freshNow).code, 'کد یک‌بارمصرف'),
+            child: Container(
+              padding: const EdgeInsets.all(SadafSpace.s4),
+              decoration: BoxDecoration(
+                color: SadafColor.row,
+                borderRadius: BorderRadius.circular(SadafRadius.lg),
+                border: Border.all(color: SadafColor.edge),
+                boxShadow: const [SadafShadow.surface],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    e.item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: sadafText(
+                      SadafType.sm,
+                      FontWeight.w600,
+                      SadafColor.ink2,
+                    ),
+                  ),
+                  const Spacer(),
+                  ValueListenableBuilder<DateTime>(
+                    valueListenable: _now,
+                    builder: (_, now, _) => _TotpDigits(
+                      config: e.totpConfig!,
+                      now: now,
+                      fontSize: 26,
+                    ),
+                  ),
+                  const SizedBox(height: SadafSpace.s2),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.copy_outlined,
+                        size: 18,
+                        color: SadafColor.ink2,
                       ),
-                    ),
-                    const Spacer(),
-                    ValueListenableBuilder<DateTime>(
-                      valueListenable: _now,
-                      builder: (_, now, _) => _TotpDigits(
-                        config: e.totpConfig!,
-                        now: now,
-                        fontSize: 26,
+                      const Spacer(),
+                      ValueListenableBuilder<DateTime>(
+                        valueListenable: _now,
+                        builder: (_, now, _) =>
+                            _TotpRing(config: e.totpConfig!, now: now),
                       ),
-                    ),
-                    const SizedBox(height: SadafSpace.s2),
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.copy_outlined,
-                          size: 18,
-                          color: SadafColor.ink2,
-                        ),
-                        const Spacer(),
-                        ValueListenableBuilder<DateTime>(
-                          valueListenable: _now,
-                          builder: (_, now, _) =>
-                              _TotpRing(config: e.totpConfig!, now: now),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
@@ -665,91 +681,82 @@ class _VaultPageState extends State<VaultPage> {
     final item = entry.item;
     final invalidTotp =
         entry.kind == VaultKind.totp && !entry.trashed && !entry.totpValid;
-    return Semantics(
-      button: true,
-      label: item.title,
-      child: GestureDetector(
-        onTap: () => _openDetail(entry),
-        onLongPress: () => _menu(entry),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: SadafSize.row),
-          padding: const EdgeInsets.symmetric(
-            horizontal: SadafSpace.s4,
-            vertical: SadafSpace.s2,
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: SadafSize.icoBox,
-                height: SadafSize.icoBox,
-                decoration: BoxDecoration(
-                  color: SadafColor.accentSoft,
-                  borderRadius: BorderRadius.circular(SadafRadius.md),
-                ),
-                child: Icon(
-                  vaultKindIcon(entry.kind),
-                  size: SadafSize.icon,
-                  color: SadafColor.accentText,
-                ),
+    return SadafPressable(
+      semanticLabel: item.title,
+      onTap: () => _openDetail(entry),
+      onLongPress: () => _menu(entry),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: SadafSize.row),
+        padding: const EdgeInsets.symmetric(
+          horizontal: SadafSpace.s4,
+          vertical: SadafSpace.s2,
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: SadafSize.icoBox,
+              height: SadafSize.icoBox,
+              decoration: BoxDecoration(
+                color: SadafColor.accentSoft,
+                borderRadius: BorderRadius.circular(SadafRadius.md),
               ),
-              const SizedBox(width: SadafSpace.s3),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: sadafText(SadafType.body, FontWeight.w600),
+              child: Icon(
+                vaultKindIcon(entry.kind),
+                size: SadafSize.icon,
+                color: SadafColor.accentText,
+              ),
+            ),
+            const SizedBox(width: SadafSpace.s3),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: sadafText(SadafType.body, FontWeight.w600),
+                  ),
+                  Text(
+                    invalidTotp ? 'کلید یک‌بارمصرف معتبر نیست' : entry.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: sadafText(
+                      SadafType.cap,
+                      FontWeight.w400,
+                      invalidTotp ? SadafColor.neg : SadafColor.ink2,
                     ),
-                    Text(
-                      invalidTotp
-                          ? 'کلید یک‌بارمصرف معتبر نیست'
-                          : entry.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: sadafText(
-                        SadafType.cap,
-                        FontWeight.w400,
-                        invalidTotp ? SadafColor.neg : SadafColor.ink2,
-                      ),
-                    ),
-                    if (entry.kind != VaultKind.totp)
-                      Semantics(
-                        label: '${entry.kind.label} پنهان است',
-                        child: ExcludeSemantics(
-                          child: Text(
-                            entry.maskedSecret,
-                            style: sadafText(
-                              SadafType.cap,
-                              FontWeight.w400,
-                              SadafColor.ink2,
-                            ),
+                  ),
+                  if (entry.kind != VaultKind.totp)
+                    Semantics(
+                      label: '${entry.kind.label} پنهان است',
+                      child: ExcludeSemantics(
+                        child: Text(
+                          entry.maskedSecret,
+                          style: sadafText(
+                            SadafType.cap,
+                            FontWeight.w400,
+                            SadafColor.ink2,
                           ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
-              if (item.favorite && !entry.trashed)
-                Semantics(
-                  label: 'علاقه‌مندی',
-                  child: const Icon(
-                    Icons.star_outline,
-                    size: 20,
-                    color: SadafColor.ink,
-                  ),
-                )
-              else
-                const Icon(
-                  Icons.chevron_right,
+            ),
+            if (item.favorite && !entry.trashed)
+              Semantics(
+                label: 'علاقه‌مندی',
+                child: const Icon(
+                  Icons.star_outline,
                   size: 20,
-                  color: SadafColor.ink2,
+                  color: SadafColor.ink,
                 ),
-            ],
-          ),
+              )
+            else
+              const Icon(Icons.chevron_right, size: 20, color: SadafColor.ink2),
+          ],
         ),
       ),
     );
@@ -2270,7 +2277,7 @@ class _PasswordGeneratorSheetState extends State<PasswordGeneratorSheet>
         SadafSpace.s4,
         0,
         SadafSpace.s4,
-        SadafSpace.s5 + MediaQuery.viewInsetsOf(context).bottom,
+        SadafSpace.s5,
       ),
       child: SingleChildScrollView(
         child: Column(

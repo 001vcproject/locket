@@ -272,7 +272,7 @@ class _DevicesSectionState extends State<DevicesSection> {
           20,
           4,
           20,
-          20 + MediaQuery.viewInsetsOf(context).bottom,
+          20,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,

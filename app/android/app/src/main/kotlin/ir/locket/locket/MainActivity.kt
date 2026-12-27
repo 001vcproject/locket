@@ -45,6 +45,60 @@ class MainActivity : FlutterFragmentActivity() {
                 result.notImplemented()
             }
         }
+        // Sensitive clipboard (audit C3): copy with
+        // EXTRA_IS_SENSITIVE so Android 13+ hides the preview,
+        // and clear without reading (Android 10+ blocks unfocused
+        // reads, which made the Dart read-compare clear a no-op
+        // once the user switched apps). Clear only touches the
+        // clip when it still carries our label, so a newer user
+        // copy survives.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "ir.locket.locket/clipboard",
+        ).setMethodCallHandler { call, result ->
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            when (call.method) {
+                "copySensitive" -> {
+                    val value = call.arguments as? String
+                    if (value == null) {
+                        result.error("bad_args", "copySensitive needs text", null)
+                    } else {
+                        val clip = android.content.ClipData.newPlainText(
+                            CLIP_LABEL, value,
+                        )
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            clip.description.extras =
+                                android.os.PersistableBundle().apply {
+                                    putBoolean(
+                                        android.content.ClipDescription
+                                            .EXTRA_IS_SENSITIVE,
+                                        true,
+                                    )
+                                }
+                        }
+                        clipboard.setPrimaryClip(clip)
+                        result.success(null)
+                    }
+                }
+                "clearSensitive" -> {
+                    val label = clipboard.primaryClipDescription?.label
+                    if (label?.toString() == CLIP_LABEL) {
+                        if (Build.VERSION.SDK_INT >= 28) {
+                            clipboard.clearPrimaryClip()
+                        } else {
+                            clipboard.setPrimaryClip(
+                                android.content.ClipData.newPlainText("", ""),
+                            )
+                        }
+                        result.success(true)
+                    } else {
+                        result.success(false)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         // Bank-SMS bridge (step 5.2): permission status/request,
         // receiver preference mirror, encrypted inbox drain.
         MethodChannel(
@@ -91,6 +145,13 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(null)
                 }
                 "drainInbox" -> result.success(SmsInboxStore.drain(this))
+                "ackInbox" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val ids = (args?.get("ids") as? List<*>)
+                        ?.filterIsInstance<String>() ?: emptyList()
+                    SmsInboxStore.ack(this, ids)
+                    result.success(null)
+                }
                 "fetchInbox" -> {
                     // 3-month import (step 5.4): one page of the SMS
                     // inbox, oldest first. Raw bodies go to Dart
@@ -404,6 +465,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     companion object {
+        private const val CLIP_LABEL = "locket-secret"
         private const val SMS_REQUEST = 5202
         private const val REMINDER_REQUEST = 6202
     }

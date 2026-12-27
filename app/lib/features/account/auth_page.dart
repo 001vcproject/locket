@@ -1165,7 +1165,7 @@ class _AuthPageState extends State<AuthPage> {
             20,
             4,
             20,
-            20 + MediaQuery.viewInsetsOf(sheetContext).bottom,
+            20,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
