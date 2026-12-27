@@ -472,7 +472,11 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
                         for (var i = 0; i < _pages.length; i++)
                           // Tab change is fade-through only
                           // (MOTION.md everyday motion): one page
-                          // on screen, no ghosting, no slide.
+                          // on screen, no ghosting, no slide. The
+                          // fade is sequential (R-094 part 3): the
+                          // outgoing tab finishes fading out before
+                          // the incoming one starts, so the two
+                          // pages' texts never overlap translucent.
                           AnimatedOpacity(
                             key: ValueKey('tab$i-$_appliedRevision'),
                             opacity: i == _tab ? 1 : 0,
@@ -480,7 +484,9 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
                               context,
                               SadafEveryday.tabFade,
                             ),
-                            curve: Curves.easeOut,
+                            curve: i == _tab
+                                ? const Interval(0.5, 1, curve: Curves.easeOut)
+                                : const Interval(0, 0.45, curve: Curves.easeIn),
                             // Each tab owns its scroll position:
                             // the shared primary controller made
                             // the desktop Scrollbar see five

@@ -837,17 +837,8 @@ class _OnboardingPageState extends State<OnboardingPage>
                             color: SadafColor.ink,
                           ),
                         ),
-                        Directionality(
-                          textDirection: TextDirection.ltr,
-                          child: Text(
-                            sender.sender.senderId,
-                            style: SadafType.style(
-                              SadafType.sm,
-                              FontWeight.w500,
-                              color: SadafColor.ink2,
-                            ),
-                          ),
-                        ),
+                        // Sender id is in the details line; a
+                        // separate line repeated it (R-094 part 3).
                         Text(
                           senderReviewDetails(sender),
                           style: SadafType.style(

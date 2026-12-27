@@ -6,7 +6,13 @@
 /// previous balance + signed amount - fee must equal the balance
 /// the bank reported. A mismatch (missing SMS, duplicate, bundled
 /// fee) becomes a discrepancy record for owner review -- it is
-/// NEVER fixed silently. The only fix is the system-computed
+/// NEVER fixed silently, with one owner-approved exception
+/// (R-094): a difference of at most 5,000 Toman (50,000 Rial),
+/// typically a small bank fee, is auto-ignored -- no discrepancy
+/// record, no badge, no review card, and no adjustment
+/// transaction either. The bank-reported balance simply stands
+/// as the latest stated balance. Anything larger is a real
+/// discrepancy. The only fix for those is the system-computed
 /// adjustment transaction, recorded only after the owner taps
 /// confirm (R-041); the owner never types an amount (R-027).
 ///
@@ -21,6 +27,16 @@ import 'package:drift/drift.dart';
 import '../../core/db/database.dart';
 import '../../core/sample_state.dart';
 import 'sms_parser.dart';
+
+/// R-094 tolerance: chain differences up to this many Rial
+/// (5,000 Toman) are auto-ignored as small bank fees. The
+/// boundary is inclusive: 50,000 ignored, 50,001 discrepant.
+const int discrepancyToleranceRial = 50000;
+
+/// Whether [diffRial] (actual - expected, exact Rial) is within
+/// the R-094 auto-ignore tolerance, in either direction.
+bool isWithinDiscrepancyTolerance(int diffRial) =>
+    diffRial.abs() <= discrepancyToleranceRial;
 
 enum DiscrepancyKind { gap, duplicate }
 
@@ -127,7 +143,10 @@ class ReconciliationEngine {
         running = expected;
         continue;
       }
-      if (tx.balanceRial == expected) {
+      if (isWithinDiscrepancyTolerance(tx.balanceRial! - expected)) {
+        // Exact match, or an R-094 small-fee difference: the
+        // bank-stated balance is accepted as certain, no
+        // discrepancy is recorded and no adjustment is made.
         certain[i] = true;
       } else {
         discrepancies.add(
@@ -344,14 +363,24 @@ class ReconciliationService {
       }
       final found = <String>{};
       for (final gap in result.discrepancies) {
+        // The engine already drops within-tolerance gaps; this
+        // guard keeps a stored record from being (re)opened by
+        // any other path.
+        if (isWithinDiscrepancyTolerance(gap.diffRial)) continue;
         if (!windowIds.contains(gap.transactionId)) continue;
         found.add(gap.transactionId);
         await _upsertDiscrepancy(accountId, gap, now);
       }
       // Open records inside the window whose chain now closes
       // (the missing SMS arrived late) resolve themselves; the
-      // record stays for history. Reviewed/rejected/adjusted
-      // records are owner decisions and are never rewritten.
+      // record stays for history but is no longer shown or
+      // counted. R-094: a stored open record within tolerance
+      // (recorded before the tolerance existed, or synced from
+      // another device) also resolves on recompute, even when
+      // its transaction sits outside the live window -- it must
+      // disappear, not linger as a badge. Reviewed/rejected/
+      // adjusted records are owner decisions and are never
+      // rewritten (review() still hides within-tolerance rows).
       final open =
           await (_db.select(_db.balanceDiscrepancies)..where(
                 (t) =>
@@ -360,8 +389,9 @@ class ReconciliationService {
               ))
               .get();
       for (final row in open) {
-        if (windowIds.contains(row.transactionId) &&
-            !found.contains(row.transactionId)) {
+        if (isWithinDiscrepancyTolerance(row.diffRial) ||
+            (windowIds.contains(row.transactionId) &&
+                !found.contains(row.transactionId))) {
           await (_db.update(
             _db.balanceDiscrepancies,
           )..where((t) => t.id.equals(row.id))).write(
@@ -395,6 +425,7 @@ class ReconciliationService {
     ChainDiscrepancy gap,
     DateTime now,
   ) async {
+    if (isWithinDiscrepancyTolerance(gap.diffRial)) return;
     final id = 'disc:${gap.transactionId}';
     final existing = await (_db.select(
       _db.balanceDiscrepancies,
@@ -446,6 +477,9 @@ class ReconciliationService {
   Future<bool> acceptAdjustment(String discrepancyId) async {
     final disc = await _discrepancy(discrepancyId);
     if (disc == null ||
+        // R-094: within tolerance there is nothing to adjust;
+        // never record an adjustment for an auto-ignored fee.
+        isWithinDiscrepancyTolerance(disc.diffRial) ||
         (disc.status != DiscrepancyStatus.open.name &&
             disc.status != DiscrepancyStatus.reviewed.name)) {
       return false;
@@ -587,11 +621,17 @@ class ReconciliationService {
   )..where((t) => t.id.equals(id))).getSingleOrNull();
 
   /// Open discrepancies first, then owner-decided ones (for undo),
-  /// newest detection first within each group.
+  /// newest detection first within each group. R-094 rows within
+  /// tolerance are never returned, so the review page and the
+  /// notifications centre cannot show a stale/synced small-fee
+  /// record even before the next recompute resolves it.
   Future<List<DiscrepancyReview>> review() async {
-    final rows = await (_db.select(
-      _db.balanceDiscrepancies,
-    )..orderBy([(t) => OrderingTerm.desc(t.detectedAt)])).get();
+    final rows =
+        (await (_db.select(
+              _db.balanceDiscrepancies,
+            )..orderBy([(t) => OrderingTerm.desc(t.detectedAt)])).get())
+            .where((row) => !isWithinDiscrepancyTolerance(row.diffRial))
+            .toList();
     final accounts = {
       for (final a in await _db.select(_db.bankAccounts).get()) a.id: a,
     };
@@ -612,11 +652,16 @@ class ReconciliationService {
     return reviews;
   }
 
+  /// Open discrepancies beyond the R-094 tolerance. This feeds
+  /// the Home/shell/More badge via [refreshBadge], so a stale
+  /// within-tolerance row must not count even before recompute.
   Future<int> openCount() async {
     final rows = await (_db.select(
       _db.balanceDiscrepancies,
     )..where((t) => t.status.equals(DiscrepancyStatus.open.name))).get();
-    return rows.length;
+    return rows
+        .where((row) => !isWithinDiscrepancyTolerance(row.diffRial))
+        .length;
   }
 
   Future<void> refreshBadge() async {

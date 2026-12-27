@@ -92,7 +92,9 @@ class _SmsSendersPageState extends State<SmsSendersPage> {
       children: [
         Text(
           'تا وقتی فرستنده‌ای را تأیید نکنید، پیامک‌هایش '
-          'به‌عنوان تراکنش ثبت نمی‌شوند.',
+          'به‌عنوان تراکنش ثبت نمی‌شوند؛ مگر فرستندهٔ تازه‌ای که '
+          'به‌روشنی از همان بانکِ تأییدشده باشد، که خودکار تأیید '
+          'می‌شود و هر وقت بخواهید می‌توانید تأییدش را لغو کنید.',
           style: sadafText(SadafType.body, FontWeight.w500, SadafColor.ink2),
         ),
         if (widget.database == null)
@@ -229,9 +231,13 @@ class _SmsSendersPageState extends State<SmsSendersPage> {
 
   Widget _approvedRow(SenderReview item) => SadafRow(
     title: _bankTitle(item),
-    caption:
-        'ردیابی فعال است · ${item.sender.senderId}\n'
-        '${senderReviewDetails(item)}',
+    // The sender id lives in the details line only (R-094
+    // part 3: it used to repeat in the status line too).
+    caption: 'ردیابی فعال است\n${senderReviewDetails(item)}',
+    // Status + every R-082 detail line (sender/account/count,
+    // last balance + date, last transaction, last SMS); the
+    // default two-line cap truncated the balance away.
+    captionMaxLines: 6,
     icon: Icons.check_circle_outline,
     tone: SadafTone.pos,
     trailing: Semantics(
@@ -276,7 +282,7 @@ class _SmsSendersPageState extends State<SmsSendersPage> {
         ),
         const SizedBox(height: SadafSpace.s1),
         Text(
-          'پیامک‌هایش ثبت نمی‌شوند · ${item.sender.senderId}\n'
+          'پیامک‌هایش ثبت نمی‌شوند\n'
           '${senderReviewDetails(item)}',
           style: sadafText(SadafType.sm, FontWeight.w500, SadafColor.ink2),
         ),

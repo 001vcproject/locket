@@ -16,6 +16,8 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
+import 'tokens.dart';
+
 /// The nine springs of MOTION.md, exact mass/stiffness/damping.
 abstract final class SadafSpring {
   static const press = SpringDescription(mass: 1, stiffness: 600, damping: 38);
@@ -64,11 +66,10 @@ abstract final class SadafGesture {
 
 /// Everyday-motion durations of MOTION.md.
 abstract final class SadafEveryday {
-  /// Push page: enter from the left 40px + fade.
-  static const push = Duration(milliseconds: 220);
-  static const pushDistance = 40.0;
+  /// Push page: opaque sheet slides in from the left (RTL).
+  static const push = Duration(milliseconds: 300);
 
-  /// Tab change: fade-through only.
+  /// Tab change: sequential fade-through (out, then in).
   static const tabFade = Duration(milliseconds: 220);
 
   /// Segmented thumb.
@@ -162,11 +163,18 @@ abstract final class SadafHaptic {
   static void success() => HapticFeedback.mediumImpact();
 }
 
-/// Push transition (everyday motion): the incoming page enters
-/// from the left 40px and fades in over 220ms; popping reverses
-/// it (leaves toward the right). Transform/opacity only. The
-/// page paints its own ambient background, so nothing ghosts
-/// through (R-067). Reduced: instant.
+/// Push transition (everyday motion, R-094 part 3): the page is
+/// an opaque sheet that slides in from the left over 300ms
+/// (RTL push, iOS character); popping slides it back out,
+/// revealing the page underneath. No fade: pages paint
+/// transparent scaffolds over the shared ambient background in
+/// main.dart, so the old 40px + fade transition let the
+/// previous page (and the shell tab bar) ghost through the
+/// incoming page, texts colliding mid-transition. The sheet
+/// therefore carries its own opaque ambient backdrop, covers
+/// the tab bar as it arrives, and the covered page only dims
+/// slightly in the strip still uncovered. Transform only.
+/// Reduced: instant.
 class SadafPageTransitions extends PageTransitionsBuilder {
   const SadafPageTransitions();
 
@@ -185,12 +193,45 @@ class SadafPageTransitions extends PageTransitionsBuilder {
       reverseCurve: Curves.easeInCubic,
     );
     return AnimatedBuilder(
-      animation: curved,
+      animation: Listenable.merge([curved, secondaryAnimation]),
       builder: (context, child) {
-        final t = curved.value;
+        final t = curved.value.clamp(0.0, 1.0);
+        final covered = secondaryAnimation.value.clamp(0.0, 1.0);
+        final width = MediaQuery.sizeOf(context).width;
         return Transform.translate(
-          offset: Offset(-SadafEveryday.pushDistance * (1 - t), 0),
-          child: Opacity(opacity: t.clamp(0, 1), child: child),
+          offset: Offset(-width * (1 - t), 0),
+          child: DecoratedBox(
+            // Soft leading-edge shadow separates the sheet from
+            // the page it covers; at rest it falls off-screen.
+            decoration: const BoxDecoration(
+              boxShadow: [
+                BoxShadow(
+                  color: Color(0x2E10152A),
+                  blurRadius: 24,
+                  offset: Offset(8, 0),
+                ),
+              ],
+            ),
+            child: SadafAmbient(
+              key: const ValueKey('sadaf-route-backdrop'),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  child!,
+                  if (covered > 0)
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: ColoredBox(
+                          color: SadafColor.ink.withValues(
+                            alpha: 0.08 * covered,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
         );
       },
       child: child,

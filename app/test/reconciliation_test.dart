@@ -5,6 +5,7 @@ import 'package:locket/core/jalali.dart';
 import 'package:locket/core/sample_state.dart';
 import 'package:locket/core/settings.dart';
 import 'package:locket/core/theme.dart';
+import 'package:locket/features/accounting/accounts.dart';
 import 'package:locket/features/accounting/discrepancy_page.dart';
 import 'package:locket/features/accounting/reconciliation.dart';
 import 'package:locket/features/accounting/sms_inbox.dart';
@@ -72,6 +73,50 @@ void main() {
       expect(result.discrepancies, isEmpty);
     });
 
+    test('R-094: diff of exactly 50,000 Rial is auto-ignored', () {
+      // Expected 10,500,000; bank states 50,000 more (small fee /
+      // rounding the other way). No discrepancy, and the next
+      // transaction verifies against the bank-stated balance --
+      // it stands as-is, with no silent adjustment.
+      final result = engine.reconcile([
+        _tx('a', 10000000, 10000000, minute: 1),
+        _tx('b', 500000, 10550000, minute: 2),
+        _tx('c', -500000, 10050000, minute: 3),
+      ]);
+      expect(result.discrepancies, isEmpty);
+      expect(result.certainBalanceRial, 10050000);
+    });
+
+    test('R-094: negative diff of exactly -50,000 Rial is ignored', () {
+      final result = engine.reconcile([
+        _tx('a', 10000000, 10000000, minute: 1),
+        _tx('b', 500000, 10450000, minute: 2),
+      ]);
+      expect(result.discrepancies, isEmpty);
+      // Balance is the latest bank-stated figure, unfixed.
+      expect(result.certainBalanceRial, 10450000);
+    });
+
+    test('R-094: diff of 50,001 Rial is still a discrepancy', () {
+      final result = engine.reconcile([
+        _tx('a', 10000000, 10000000, minute: 1),
+        _tx('b', 500000, 10550001, minute: 2),
+      ]);
+      expect(result.discrepancies, hasLength(1));
+      expect(result.discrepancies.single.diffRial, 50001);
+      expect(result.certainBalanceRial, 10550001);
+    });
+
+    test('R-094: negative diff of -50,001 Rial is a discrepancy', () {
+      final result = engine.reconcile([
+        _tx('a', 10000000, 10000000, minute: 1),
+        _tx('b', 500000, 10449999, minute: 2),
+      ]);
+      expect(result.discrepancies, hasLength(1));
+      expect(result.discrepancies.single.diffRial, -50001);
+      expect(result.certainBalanceRial, 10449999);
+    });
+
     test('out-of-order arrival is reordered by the balance chain', () {
       final result = engine.reconcile([
         _tx('c', 500000, 8500000, minute: 1),
@@ -112,7 +157,8 @@ void main() {
       balance = 0;
       for (var i = 0; i < 10; i++) {
         balance += 100000;
-        if (i == 4) balance -= 50000; // missing SMS before t4
+        // Missing SMS before t4, just past the R-094 tolerance.
+        if (i == 4) balance -= 50001;
         gapped.add(_tx('t$i', 100000, balance, minute: i));
       }
       final result = engine.reconcile(gapped);
@@ -311,6 +357,97 @@ void main() {
       expect(row.status, 'resolved');
       expect(openDiscrepancies.value, 0);
     });
+
+    test('R-094: 50,000 Rial gap stores nothing, badge stays 0', () async {
+      await seedAccount();
+      await seedTx('a', 'credit', 10000000, 10000000, 1);
+      await seedTx('b', 'debit', 2000000, 8000000, 2);
+      // Expected 8,500,000; bank states 8,450,000 (diff -50,000).
+      await seedTx('c', 'credit', 500000, 8450000, 3);
+      await service.reconcileAll(fullHistory: true);
+      expect(await db.select(db.balanceDiscrepancies).get(), isEmpty);
+      expect(await service.review(), isEmpty);
+      expect(await service.openCount(), 0);
+      expect(openDiscrepancies.value, 0);
+      final account = await db.select(db.bankAccounts).getSingle();
+      // Latest bank-stated balance stands; no adjustment row.
+      expect(account.balanceRial, 8450000);
+      final txs = await db.select(db.bankTransactions).get();
+      expect(txs.where((t) => t.source == 'adjustment'), isEmpty);
+    });
+
+    test('R-094: 50,001 Rial gap is recorded open for confirmation', () async {
+      await seedAccount();
+      await seedTx('a', 'credit', 10000000, 10000000, 1);
+      await seedTx('b', 'debit', 2000000, 8000000, 2);
+      // Diff -50,001: one Rial past the tolerance.
+      await seedTx('c', 'credit', 500000, 8449999, 3);
+      await service.reconcileAll(fullHistory: true);
+      final rows = await db.select(db.balanceDiscrepancies).get();
+      expect(rows, hasLength(1));
+      expect(rows.single.status, 'open');
+      expect(rows.single.diffRial, -50001);
+      expect(await service.review(), hasLength(1));
+      expect(openDiscrepancies.value, 1);
+      final account = await db.select(db.bankAccounts).getSingle();
+      expect(account.balanceRial, 8449999);
+    });
+
+    test(
+      'R-094: stored within-tolerance row is hidden, then resolves',
+      () async {
+        // Chain whose second transaction is 50,000 Rial short of
+        // the chain expectation; later transactions verify against
+        // the bank-stated balance. The stored open row simulates a
+        // record created before R-094 (or synced from elsewhere),
+        // sitting outside the live last-5 window.
+        await seedAccount();
+        await seedTx('t0', 'credit', 10000000, 10000000, 1);
+        await seedTx('t1', 'credit', 100000, 10050000, 2);
+        var balance = 10050000;
+        for (var i = 2; i < 8; i++) {
+          balance += 100000;
+          await seedTx('t$i', 'credit', 100000, balance, i + 1);
+        }
+        final now = DateTime.now().toUtc();
+        await db
+            .into(db.balanceDiscrepancies)
+            .insert(
+              BalanceDiscrepanciesCompanion.insert(
+                id: 'disc:t1',
+                createdAt: now,
+                updatedAt: now,
+                accountId: 'account:melli:4321',
+                transactionId: 't1',
+                kind: 'gap',
+                expectedRial: 10100000,
+                actualRial: 10050000,
+                diffRial: -50000,
+                detectedAt: now,
+              ),
+            );
+        // Not shown or counted anywhere, even before recompute:
+        // review page + notifications read review(), Home/shell/
+        // More badges read openCount() via refreshBadge(), and
+        // account cards/banner read AccountsService.load().
+        expect(await service.review(), isEmpty);
+        expect(await service.openCount(), 0);
+        await service.refreshBadge();
+        expect(openDiscrepancies.value, 0);
+        final snapshot = await AccountsService(db).load();
+        expect(snapshot.visible.single.openDiscrepancies, 0);
+        // No adjustment may be recorded for an ignored fee.
+        expect(await service.acceptAdjustment('disc:t1'), isFalse);
+        // Recompute (live window only) resolves the stored row.
+        await service.reconcileAll();
+        final row = await db.select(db.balanceDiscrepancies).getSingle();
+        expect(row.status, 'resolved');
+        expect(openDiscrepancies.value, 0);
+        expect(await service.review(), isEmpty);
+        final txs = await db.select(db.bankTransactions).get();
+        expect(txs.where((t) => t.source == 'adjustment'), isEmpty);
+      },
+    );
 
     testWidgets('page shows gap and confirm flow adjusts', (tester) async {
       await seedGap();

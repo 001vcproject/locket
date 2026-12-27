@@ -690,9 +690,14 @@ class SadafRow extends StatelessWidget {
     this.trailing,
     this.showChevron = false,
     this.onTap,
+    this.captionMaxLines = 2,
   });
   final String title;
   final String? caption;
+
+  /// Caption line cap; multi-line detail captions (approved SMS
+  /// sender: balance/date/count, R-082) opt into more.
+  final int captionMaxLines;
   final IconData? icon;
   final SadafTone tone;
   final Widget? trailing;
@@ -735,10 +740,10 @@ class SadafRow extends StatelessWidget {
                 if (caption != null)
                   Text(
                     caption!,
-                    // Two lines: long honest captions (Windows
-                    // Hello, SMS phone-only) truncated mid-word
-                    // at one line in Settings (Stage 10).
-                    maxLines: 2,
+                    // Two lines by default: long honest captions
+                    // (Windows Hello, SMS phone-only) truncated
+                    // mid-word at one line in Settings (Stage 10).
+                    maxLines: captionMaxLines,
                     overflow: TextOverflow.ellipsis,
                     style: _t(SadafType.cap, FontWeight.w400, SadafColor.ink2),
                   ),

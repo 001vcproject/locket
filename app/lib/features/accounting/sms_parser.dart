@@ -359,82 +359,158 @@ String normalizeSmsText(String input) {
   return buffer.toString();
 }
 
+/// Sender-alias matches per bank: bank -> its longest matching
+/// alias, compared spaceless so «پست‌بانک», «پست بانک» and
+/// «پستبانک» sender IDs all match the same alias (R-094 audit:
+/// multi-sender banks appear under several sender spellings).
+Map<BankId, String> _senderBankMatches(String sender) {
+  String compact(String value) =>
+      normalizeSmsText(value)
+          .toLowerCase()
+          .replaceAll(RegExp(r'[\s\u200c\-_]'), '');
+  final normalizedSender = compact(sender);
+  final matches = <BankId, String>{};
+  for (final pattern in bankSenderRegistry) {
+    for (final alias in pattern.aliases) {
+      final compactAlias = compact(alias);
+      if (compactAlias.isNotEmpty &&
+          normalizedSender.contains(compactAlias) &&
+          compactAlias.length > (matches[pattern.bank]?.length ?? 0)) {
+        matches[pattern.bank] = compactAlias;
+      }
+    }
+  }
+  return matches;
+}
+
+/// Resolves sender-alias matches to one bank. A match whose alias
+/// strictly contains every other bank's alias is the specific bank
+/// («توسعه صادرات» contains «صادرات», R-094); unrelated matches
+/// («MellatDima») are ambiguous and resolve to null.
+({BankId? bank, bool ambiguous}) _resolveSenderBank(
+  Map<BankId, String> matches,
+) {
+  if (matches.isEmpty) return (bank: null, ambiguous: false);
+  if (matches.length == 1) return (bank: matches.keys.single, ambiguous: false);
+  for (final entry in matches.entries) {
+    final containsAll = matches.entries.every(
+      (other) =>
+          other.key == entry.key ||
+          (entry.value.length > other.value.length &&
+              entry.value.contains(other.value)),
+    );
+    if (containsAll) return (bank: entry.key, ambiguous: false);
+  }
+  return (bank: null, ambiguous: true);
+}
+
+/// Best brand-mention score per bank in the body (R-085, learned
+/// from Paradise-flutter's audited detector, MIT): a transfer
+/// naming the DESTINATION bank («انتقال به بانک ملی» inside a
+/// Tejarat SMS) must not steal the message from the sending
+/// bank's header/signature. Counterparty mentions score 10; a
+/// header/signature/own-line brand mention scores 90+; a plain
+/// mid-text mention scores 50+.
+Map<BankId, int> _brandScores(String normalizedBody) {
+  final scores = <BankId, int>{};
+  void note(BankId bank, int score) {
+    if (score > (scores[bank] ?? 0)) scores[bank] = score;
+  }
+
+  bool isBrandLine(int at, int length) {
+    final lineStart = at == 0
+        ? 0
+        : normalizedBody.lastIndexOf('\n', at - 1) + 1;
+    var lineEnd = normalizedBody.indexOf('\n', at);
+    if (lineEnd < 0) lineEnd = normalizedBody.length;
+    final line = normalizedBody.substring(lineStart, lineEnd).trim();
+    final firstLineEnd = normalizedBody.indexOf('\n');
+    final lastLineStart = normalizedBody.lastIndexOf('\n') + 1;
+    return (firstLineEnd < 0 || at < firstLineEnd) ||
+        at >= lastLineStart ||
+        line.length <= length + 12;
+  }
+
+  // Blu bodies start with the standalone brand word on its own
+  // line (R-084). Bare substring matching would also hit
+  // unrelated words (بلوغ), so require a whole-token match.
+  for (final m in RegExp(
+    r'(^|[\s/])بلو(?=$|[\s/:：])',
+    multiLine: true,
+  ).allMatches(normalizedBody)) {
+    final at = m.end - 'بلو'.length;
+    note(BankId.blu, isBrandLine(at, 'بلو'.length) ? 100 : 60);
+  }
+  for (final entry in _brandKeywords.entries) {
+    for (final keyword in entry.value) {
+      var from = 0;
+      while (true) {
+        final at = normalizedBody.indexOf(keyword, from);
+        if (at < 0) break;
+        from = at + keyword.length;
+        var score = 50 + keyword.length;
+        if (isBrandLine(at, keyword.length)) score += 40;
+        final windowStart = at - 40 < 0 ? 0 : at - 40;
+        final window = normalizedBody.substring(windowStart, at);
+        const counterparty = [
+          'مقصد',
+          'مبدا',
+          'مبدأ',
+          'گیرنده',
+          'فرستنده',
+          'به حساب',
+          'از حساب',
+          'به کارت',
+          'از کارت',
+          'انتقال به',
+          'واریز به',
+          'حواله به',
+          'از بانک',
+          'به بانک',
+        ];
+        if (counterparty.any(window.contains)) score = 10;
+        note(entry.key, score);
+      }
+    }
+  }
+  return scores;
+}
+
+BankId? _binBank(String normalizedBody) {
+  for (final m in RegExp(
+    r'[0-9][0-9 \-]{14,}[0-9]',
+  ).allMatches(normalizedBody)) {
+    final digits = m.group(0)!.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length == 16 && _cardBins.containsKey(digits.substring(0, 6))) {
+      return _cardBins[digits.substring(0, 6)];
+    }
+  }
+  return null;
+}
+
 /// Identifies the bank from the sender ID first (authoritative),
 /// then from a brand line in the body. Returns [BankId.unknown]
 /// when neither matches; Mellat bodies carry no brand (A.6), so
 /// structure-based inference happens in [parseBankSms].
 BankId identifyBank({String? sender, String? body}) {
+  Map<BankId, String> senderMatches = const {};
   if (sender != null && sender.trim().isNotEmpty) {
-    final normalizedSender = normalizeSmsText(sender).toLowerCase();
-    for (final pattern in bankSenderRegistry) {
-      if (pattern.aliases.any(normalizedSender.contains)) {
-        return pattern.bank;
-      }
-    }
+    senderMatches = _senderBankMatches(sender);
+    final resolved = _resolveSenderBank(senderMatches);
+    if (resolved.bank != null) return resolved.bank!;
   }
   if (body != null) {
     final normalizedBody = normalizeSmsText(body).replaceAll('\u200c', ' ');
     // Card BIN identifies the bank even with sender removed.
-    for (final m in RegExp(
-      r'[0-9][0-9 \-]{14,}[0-9]',
-    ).allMatches(normalizedBody)) {
-      final digits = m.group(0)!.replaceAll(RegExp(r'[^0-9]'), '');
-      if (digits.length == 16 &&
-          _cardBins.containsKey(digits.substring(0, 6))) {
-        return _cardBins[digits.substring(0, 6)]!;
-      }
-    }
-    // Blu bodies start with the standalone brand word on its own
-    // line (R-084). Bare substring matching would also hit
-    // unrelated words (بلوغ), so require a whole-token match.
-    if (RegExp(
-      r'(^|[\s/])بلو(?=$|[\s/:：])',
-      multiLine: true,
-    ).hasMatch(normalizedBody)) {
-      return BankId.blu;
-    }
-    // Brand mentions are scored, not first-match (R-085, learned
-    // from Paradise-flutter's audited detector, MIT): a transfer
-    // naming the DESTINATION bank («انتقال به بانک ملی» inside a
-    // Tejarat SMS) must not steal the message from the sending
-    // bank's header/signature. Counterparty mentions score low;
-    // a mention on the first line (header) scores high.
+    final bin = _binBank(normalizedBody);
+    if (bin != null) return bin;
+    final scores = _brandScores(normalizedBody);
     BankId? best;
     var bestScore = 0;
-    var bestOffset = normalizedBody.length + 1;
-    final firstLineEnd = normalizedBody.indexOf('\n');
-    for (final entry in _brandKeywords.entries) {
-      for (final keyword in entry.value) {
-        var from = 0;
-        while (true) {
-          final at = normalizedBody.indexOf(keyword, from);
-          if (at < 0) break;
-          from = at + keyword.length;
-          var score = 50 + keyword.length;
-          if (firstLineEnd < 0 || at < firstLineEnd) score += 40;
-          final windowStart = at - 40 < 0 ? 0 : at - 40;
-          final window = normalizedBody.substring(windowStart, at);
-          const counterparty = [
-            'مقصد',
-            'مبدا',
-            'مبدأ',
-            'گیرنده',
-            'فرستنده',
-            'به حساب',
-            'از حساب',
-            'به کارت',
-            'از کارت',
-            'انتقال به',
-            'واریز به',
-            'حواله به',
-          ];
-          if (counterparty.any(window.contains)) score = 10;
-          if (score > bestScore || (score == bestScore && at < bestOffset)) {
-            bestScore = score;
-            bestOffset = at;
-            best = entry.key;
-          }
-        }
+    for (final entry in scores.entries) {
+      if (entry.value > bestScore) {
+        bestScore = entry.value;
+        best = entry.key;
       }
     }
     if (best != null && bestScore > 10) return best;
@@ -445,7 +521,62 @@ BankId identifyBank({String? sender, String? body}) {
     if (_isMellatBareFormat(normalizedBody)) return BankId.mellat;
     if (best != null) return best;
   }
+  // Ambiguous sender with no body evidence: keep the first
+  // registry match as the display guess (never trusted alone).
+  if (senderMatches.isNotEmpty) {
+    for (final pattern in bankSenderRegistry) {
+      if (senderMatches.containsKey(pattern.bank)) return pattern.bank;
+    }
+  }
   return BankId.unknown;
+}
+
+/// Bank identification with an explicit confidence verdict
+/// (R-094). [confident] is true only when the evidence names one
+/// bank unambiguously:
+/// - a unique (or strictly most specific) sender-alias match, with
+///   no non-counterparty body brand naming a different bank; or
+/// - a header/signature/own-line body brand mention (score 90+)
+///   with no rival bank mention close behind it.
+/// Counterparty-only mentions, card-BIN-only matches and the
+/// Mellat bare-format inference identify a bank for display but
+/// are never confident: they can name the other side of a
+/// transfer, or a format another bank could adopt.
+class BankIdentification {
+  const BankIdentification(this.bank, {required this.confident});
+
+  final BankId bank;
+  final bool confident;
+}
+
+BankIdentification identifyBankConfidently({String? sender, String? body}) {
+  final guess = identifyBank(sender: sender, body: body);
+  final senderMatches = (sender == null || sender.trim().isEmpty)
+      ? const <BankId, String>{}
+      : _senderBankMatches(sender);
+  final resolved = _resolveSenderBank(senderMatches);
+  if (resolved.ambiguous) {
+    return BankIdentification(guess, confident: false);
+  }
+  final scores = body == null
+      ? const <BankId, int>{}
+      : _brandScores(normalizeSmsText(body).replaceAll('\u200c', ' '));
+  final senderBank = resolved.bank;
+  if (senderBank != null) {
+    final conflict = scores.entries.any(
+      (entry) => entry.key != senderBank && entry.value >= 50,
+    );
+    return BankIdentification(senderBank, confident: !conflict);
+  }
+  final ranked = scores.entries.toList()
+    ..sort((a, b) => b.value.compareTo(a.value));
+  if (ranked.isNotEmpty && ranked.first.value >= 90) {
+    final rival = ranked.length > 1 ? ranked[1].value : 0;
+    if (rival <= 10 || ranked.first.value - rival >= 30) {
+      return BankIdentification(ranked.first.key, confident: true);
+    }
+  }
+  return BankIdentification(guess, confident: false);
 }
 
 bool _isMellatBareFormat(String body) {

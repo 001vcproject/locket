@@ -32,7 +32,7 @@ Gesture thresholds: slop 8; sheet dismiss 120 px or 700 px/s; deck 96 px or 700 
 |11| SMS scan | onboarding scan | 0 → total | real count, percent, bar width 380 ms; bank tags pop (scale .6→1) as found | success at end | no pop |
 
 ## Everyday motion
-Press (all controls); push page: enter from left 40px + fade 220 ms; pop: from right; tab: fade only (fade-through, one page on screen, no ghosting); sheet rise/drag/fall (`sheet`, upward drag resistance ÷4); swipe row (`card`); pull-to-refresh: content follows finger, holds 56px, spinner, 900 ms sample, returns (`card`); checklist reorder: row follows the grip, drops to the nearest index (`card`); segmented thumb 380 ms; add button hide/show 220 ms; skeleton shimmer 1200 ms; empty states are static.
+Press (all controls); push page: opaque full-width sheet slides in from left 300 ms carrying its own backdrop (no fade, no ghosting, R-094); pop: sheet slides back out; tab: sequential fade-through (outgoing fades fully before incoming, no ghosting); sheet rise/drag/fall (`sheet`, upward drag resistance ÷4); swipe row (`card`); pull-to-refresh: content follows finger, holds 56px, spinner, 900 ms sample, returns (`card`); checklist reorder: row follows the grip, drops to the nearest index (`card`); segmented thumb 380 ms; add button hide/show 220 ms; skeleton shimmer 1200 ms; empty states are static.
 No motion blocks input; PIN entry, tab changes and copy respond on the first frame.
 
 ## References

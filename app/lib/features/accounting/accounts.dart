@@ -220,12 +220,17 @@ class AccountsService {
               .get();
     }
 
+    // R-094: within-tolerance (<= 50,000 Rial) rows are
+    // auto-ignored fees; never count them on account cards or
+    // the Accounts banner, even if a stale row is still stored.
     final openRows = await _db
         .customSelect(
           'SELECT account_id AS aid, COUNT(*) AS c '
           'FROM balance_discrepancies '
           "WHERE status = 'open' AND deleted_at IS NULL "
+          'AND ABS(diff_rial) > ? '
           'GROUP BY account_id;',
+          variables: [Variable<int>(discrepancyToleranceRial)],
         )
         .get();
     final openByAccount = {

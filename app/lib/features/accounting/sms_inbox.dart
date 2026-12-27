@@ -268,11 +268,23 @@ class SmsDrainResult {
 /// Parses drained messages and routes them by sender approval
 /// (step 5.3): approved sender + transaction records a transaction
 /// at once; unknown sender queues pending approval and never
-/// creates a transaction (R-010); rejected sender is held in the
-/// rejected section silently (R-021); unparsed items always wait
-/// in review, even from approved senders. Non-transaction messages
-/// are kept as ignored so misclassification stays visible (PRD
-/// 5.2); OTP merchant hints stay on the ignored row for step 5.9.
+/// creates a transaction (R-010), unless it is confidently the
+/// same bank as an already-approved sender on a bank-like
+/// transaction SMS, in which case it auto-approves (R-094);
+/// rejected sender is held in the rejected section silently
+/// (R-021); unparsed items always wait in review, even from
+/// approved senders. Non-transaction messages are kept as ignored
+/// so misclassification stays visible (PRD 5.2); OTP merchant
+/// hints stay on the ignored row for step 5.9.
+/// Bank-like transaction shape required for same-bank sender
+/// auto-approval (R-094): a parsed money movement with direction
+/// and amount that also clears the bank-shaped score threshold.
+bool _isBankLikeTransaction(ParsedSms parsed) =>
+    parsed.kind == SmsKind.transaction &&
+    parsed.isBankLike &&
+    parsed.direction != null &&
+    parsed.amountRial != null;
+
 class SmsInboxProcessor {
   SmsInboxProcessor(this._db);
 
@@ -290,6 +302,7 @@ class SmsInboxProcessor {
     var rejected = 0;
     var unparsed = 0;
     var newPendingSenders = 0;
+    var autoApprovedAny = false;
     for (final sms in messages) {
       final fingerprint = await smsFingerprint(sms);
       final existing = await (_db.select(
@@ -300,14 +313,41 @@ class SmsInboxProcessor {
         // R-084: re-scanning with a smarter parser identifies
         // previously unknown-bank messages; merge/relabel them
         // instead of leaving a duplicate unknown account.
-        if (existing.bank == BankId.unknown.name) {
+        // R-094: a re-scan (import/catch-up) also re-reads the raw
+        // evidence for a still-pending sender, so an existing
+        // pending same-bank sender resolves here with full
+        // confidence checks and its held items convert once.
+        final senderRow = await (_db.select(
+          _db.smsSenders,
+        )..where((t) => t.senderId.equals(sms.sender))).getSingleOrNull();
+        final senderPending =
+            senderRow != null &&
+            senderStatusOf(senderRow.status) == SenderStatus.pending;
+        if (existing.bank == BankId.unknown.name || senderPending) {
           final reparsed = parseBankSms(sms.body, sender: sms.sender);
-          if (reparsed.bank != BankId.unknown) {
+          if (existing.bank == BankId.unknown.name &&
+              reparsed.bank != BankId.unknown) {
             await senders.relabelIdentified(
               existing,
               bank: reparsed.bank,
               tail: reparsed.accountTail,
             );
+          }
+          if (senderPending) {
+            final identification = identifyBankConfidently(
+              sender: sms.sender,
+              body: sms.body,
+            );
+            final auto = await senders.maybeAutoApprovePending(
+              senderId: sms.sender,
+              bank: reparsed.bank,
+              confidentBank:
+                  identification.confident &&
+                  identification.bank == reparsed.bank,
+              bankLikeTransaction: _isBankLikeTransaction(reparsed),
+            );
+            recorded += auto.converted;
+            if (auto.autoApproved) autoApprovedAny = true;
           }
         }
         continue;
@@ -335,13 +375,31 @@ class SmsInboxProcessor {
       if (registered == null && parsed.kind == SmsKind.otp) {
         senderStatus = null;
       } else {
+        // R-094: auto-approval evidence comes from this message
+        // itself: confident bank identification plus a bank-like
+        // transaction shape. Anything weaker queues for the owner.
+        final identification = identifyBankConfidently(
+          sender: sms.sender,
+          body: sms.body,
+        );
         final seen = await senders.noteSeen(
           senderId: sms.sender,
           bankGuess: parsed.bank,
           seenAt: sms.receivedAt,
+          confidentBank:
+              identification.confident && identification.bank == parsed.bank,
+          bankLikeTransaction: _isBankLikeTransaction(parsed),
         );
         senderStatus = seen.status;
-        if (seen.isNew) newPendingSenders++;
+        recorded += seen.autoConverted;
+        if (seen.status == SenderStatus.approved &&
+            (registered == null ||
+                senderStatusOf(registered.status) == SenderStatus.pending)) {
+          autoApprovedAny = true;
+        }
+        if (seen.isNew && seen.status == SenderStatus.pending) {
+          newPendingSenders++;
+        }
       }
       final now = DateTime.now().toUtc();
       final id = 'sms:$fingerprint';
@@ -395,6 +453,12 @@ class SmsInboxProcessor {
       }
     }
     await senders.refreshBadge();
+    if (autoApprovedAny) {
+      // The native receiver's silent-notification list should
+      // include the auto-approved sender right away (R-094),
+      // not only after the next unlock. Best effort.
+      await syncReceiverPrefs(_db);
+    }
     // OTP merchant hints enrich their purchase whichever of the
     // two arrived first (step 5.9, R-030); stale hints expire.
     final otp = OtpMerchantService(_db);
@@ -490,10 +554,9 @@ class SmsPlatform {
         'silentNotifications': silentNotifications,
         'notifySenderIds': notifySenderIds,
       });
-    } on MissingPluginException {
-      // Windows / tests: no receiver to configure.
-    } on PlatformException {
-      // Best effort; the next unlock retries.
+    } catch (_) {
+      // Best effort (Windows / tests / no receiver): the next
+      // unlock retries, and SMS processing must never fail here.
     }
   }
 

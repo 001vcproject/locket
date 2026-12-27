@@ -124,10 +124,10 @@ class _LocketAppState extends State<LocketApp> {
       title: 'Locket',
       scrollBehavior: const _LocketScrollBehavior(),
       debugShowCheckedModeBanner: false,
-      // Sadaf push (Stage 3, MOTION.md everyday motion): enter
-      // from the left 40px + fade, 220ms; pop reverses. Each
-      // route paints its own ambient background, so nothing
-      // ghosts through (R-067). Reduced motion: instant.
+      // Sadaf push (Stage 3, MOTION.md everyday motion; R-094
+      // part 3): an opaque sheet slides in from the left over
+      // 300ms; pop slides it back out. No fade, so the previous
+      // page and tab bar never ghost through. Reduced: instant.
       theme: locketTheme().copyWith(
         pageTransitionsTheme: const PageTransitionsTheme(
           builders: {

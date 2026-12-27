@@ -21,6 +21,7 @@ import '../design/entry.dart';
 import '../design/surfaces.dart' show SadafKeypad, SadafPinDots;
 import '../design/tokens.dart';
 import 'accounting/reconciliation.dart';
+import 'accounting/sender_approval.dart';
 import 'accounting/sms_import.dart';
 import 'account/auth_service.dart';
 import 'account/sync_key_service.dart';
@@ -256,6 +257,14 @@ class _PinLockPageState extends State<PinLockPage> {
       // Not awaited: unlocking must never wait on SMS plumbing.
       unawaited(() async {
         try {
+          // R-094 one-time update sweep: a pending sender that is
+          // the same bank as an approved one resolves (held items
+          // convert, no duplicates) even before any new SMS or
+          // import; the service guards it with an appMeta flag so
+          // it runs exactly once. Before syncReceiverPrefs so the
+          // native notify list includes auto-approved senders.
+          await SenderApprovalService(database)
+              .resolvePendingSameBankSendersOnce();
           final platform = SmsPlatform();
           await syncReceiverPrefs(database, platform: platform);
           final drained = await platform.drainInbox();

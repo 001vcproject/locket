@@ -114,9 +114,9 @@ void main() {
             accountId: 'account:blu:0001',
             transactionId: 'tx-seed-shop',
             kind: 'balance',
-            expectedRial: 1,
-            actualRial: 2,
-            diffRial: 1,
+            expectedRial: 10000000,
+            actualRial: 9000000,
+            diffRial: -1000000,
             detectedAt: now,
           ),
         );

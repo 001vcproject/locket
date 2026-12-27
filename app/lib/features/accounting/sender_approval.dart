@@ -10,6 +10,16 @@
 /// accounts/transactions schema; accounts screen is step 5.6,
 /// reconciliation step 5.5, categories step 5.7).
 ///
+/// Same-bank auto-approval (R-094): banks send from several sender
+/// IDs, so a new (or still-pending) sender that is confidently
+/// identified as the same bank as an already-approved sender, on a
+/// bank-like transaction SMS, is approved without blocking its
+/// transactions. The guards are strict: unknown or ambiguous
+/// identification still queues for the owner, any rejected sender
+/// of that bank disables auto-approval for the bank, and revoking
+/// an auto-approved sender lands it in the rejected section like
+/// any other approval, which also stops later auto-approvals.
+///
 /// Privacy: only parsed fields and the masked tail ever persist
 /// (R-047); raw SMS and OTP codes have nowhere to live (R-030).
 library;
@@ -73,15 +83,20 @@ class SenderApprovalService {
   final LocketDatabase _db;
 
   /// Registers (or refreshes) a sender seen in a drained SMS and
-  /// returns its current status plus whether it was newly
-  /// discovered (step 5.4 import counts). New senders start
-  /// pending; the bank guess only improves while still pending, so
-  /// an owner's approved/rejected decision is never relabelled
-  /// silently.
-  Future<({SenderStatus status, bool isNew})> noteSeen({
+  /// returns its current status, whether it was newly discovered
+  /// (step 5.4 import counts) and how many held items same-bank
+  /// auto-approval converted (R-094). New senders start pending
+  /// unless [confidentBank] and [bankLikeTransaction] identify
+  /// them as the same bank as an already-approved sender (and no
+  /// sender of that bank is rejected); the bank guess only
+  /// improves while still pending, so an owner's approved/rejected
+  /// decision is never relabelled silently.
+  Future<({SenderStatus status, bool isNew, int autoConverted})> noteSeen({
     required String senderId,
     required BankId bankGuess,
     required DateTime seenAt,
+    bool confidentBank = false,
+    bool bankLikeTransaction = false,
   }) async {
     final existing = await _senderRow(senderId);
     final now = DateTime.now().toUtc();
@@ -101,8 +116,20 @@ class SenderApprovalService {
               messageCount: const Value(1),
             ),
           );
+      final auto = await maybeAutoApprovePending(
+        senderId: senderId,
+        bank: bankGuess,
+        confidentBank: confidentBank,
+        bankLikeTransaction: bankLikeTransaction,
+      );
       await refreshBadge();
-      return (status: SenderStatus.pending, isNew: true);
+      return (
+        status: auto.autoApproved
+            ? SenderStatus.approved
+            : SenderStatus.pending,
+        isNew: true,
+        autoConverted: auto.converted,
+      );
     }
     final status = senderStatusOf(existing.status);
     await (_db.update(
@@ -124,7 +151,152 @@ class SenderApprovalService {
         updatedAt: Value(now),
       ),
     );
-    return (status: status, isNew: false);
+    if (status == SenderStatus.pending) {
+      final auto = await maybeAutoApprovePending(
+        senderId: senderId,
+        bank: bankGuess,
+        confidentBank: confidentBank,
+        bankLikeTransaction: bankLikeTransaction,
+      );
+      if (auto.autoApproved) {
+        await refreshBadge();
+        return (
+          status: SenderStatus.approved,
+          isNew: false,
+          autoConverted: auto.converted,
+        );
+      }
+    }
+    return (status: status, isNew: false, autoConverted: 0);
+  }
+
+  /// Same-bank auto-approval (R-094), the exact rule: a pending
+  /// sender is approved without owner action only when the current
+  /// SMS confidently identifies its bank ([confidentBank], see
+  /// identifyBankConfidently) and is a bank-like transaction
+  /// ([bankLikeTransaction]), that bank is known and matches the
+  /// sender's stored bank (or fills an unknown one), another
+  /// sender of the same bank is already approved, and no sender
+  /// of that bank is rejected. Held items convert through the
+  /// normal approval path, so fingerprint dedupe keeps recording
+  /// exactly-once. Anything else leaves the sender pending.
+  Future<({bool autoApproved, int converted})> maybeAutoApprovePending({
+    required String senderId,
+    required BankId bank,
+    required bool confidentBank,
+    required bool bankLikeTransaction,
+  }) async {
+    const no = (autoApproved: false, converted: 0);
+    if (!confidentBank || !bankLikeTransaction || bank == BankId.unknown) {
+      return no;
+    }
+    final row = await _senderRow(senderId);
+    if (row == null || senderStatusOf(row.status) != SenderStatus.pending) {
+      return no;
+    }
+    // A stored bank that disagrees with the confident reading is
+    // ambiguous history; the owner decides, not the sweep.
+    if (row.bank != BankId.unknown.name && row.bank != bank.name) return no;
+    if (!await _autoApprovalAllowed(bank.name, exceptSenderId: senderId)) {
+      return no;
+    }
+    if (row.bank == BankId.unknown.name) {
+      await (_db.update(
+        _db.smsSenders,
+      )..where((t) => t.id.equals(row.id))).write(
+        SmsSendersCompanion(
+          bank: Value(bank.name),
+          updatedAt: Value(DateTime.now().toUtc()),
+        ),
+      );
+    }
+    final converted = await approve(senderId);
+    return (autoApproved: true, converted: converted);
+  }
+
+  /// Whether [bank] may auto-approve another sender: at least one
+  /// other sender of the bank is approved and none is rejected.
+  Future<bool> _autoApprovalAllowed(
+    String bank, {
+    required String exceptSenderId,
+  }) async {
+    final siblings = await (_db.select(
+      _db.smsSenders,
+    )..where((t) => t.bank.equals(bank))).get();
+    var hasApproved = false;
+    for (final sibling in siblings) {
+      if (sibling.senderId == exceptSenderId) continue;
+      switch (senderStatusOf(sibling.status)) {
+        case SenderStatus.approved:
+          hasApproved = true;
+        case SenderStatus.rejected:
+          return false;
+        case SenderStatus.pending:
+          break;
+      }
+    }
+    return hasApproved;
+  }
+
+  /// One-time update sweep (R-094): pending senders that were
+  /// already waiting when this rule shipped resolve without owner
+  /// action when their stored bank is known, another sender of
+  /// that bank is approved, no sender of that bank is rejected,
+  /// and a held item is a valid bank-like transaction of that same
+  /// bank (amount + direction + balance or masked tail). The raw
+  /// SMS is gone by design (R-047), so the stored parsed fields
+  /// are the evidence; the appMeta flag makes this run exactly
+  /// once, so a sender the owner later restores to pending is
+  /// never swept back in. Returns how many senders resolved.
+  /// Held items convert through [approve], so no duplicates.
+  Future<int> resolvePendingSameBankSendersOnce() async {
+    const key = 'same_bank_sender_auto_approval_v1';
+    final done = await (_db.select(
+      _db.appMeta,
+    )..where((t) => t.key.equals(key))).getSingleOrNull();
+    if (done != null) return 0;
+    var resolved = 0;
+    final pending = await (_db.select(
+      _db.smsSenders,
+    )..where((t) => t.status.equals(SenderStatus.pending.name))).get();
+    for (final sender in pending) {
+      if (sender.bank == BankId.unknown.name) continue;
+      if (!await _autoApprovalAllowed(
+        sender.bank,
+        exceptSenderId: sender.senderId,
+      )) {
+        continue;
+      }
+      final held =
+          await (_db.select(_db.smsInboxItems)..where(
+                (t) =>
+                    t.sender.equals(sender.senderId) &
+                    t.status.equals('pendingReview') &
+                    t.bank.equals(sender.bank) &
+                    t.kind.equals(SmsKind.transaction.name),
+              ))
+              .get();
+      final valid = held.any(
+        (item) =>
+            item.direction != null &&
+            item.amountRial != null &&
+            (item.balanceRial != null || item.accountTail != null),
+      );
+      if (!valid) continue;
+      await approve(sender.senderId);
+      resolved++;
+    }
+    await _db
+        .into(_db.appMeta)
+        .insertOnConflictUpdate(
+          AppMetaCompanion.insert(
+            key: key,
+            value: 'done',
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+    await refreshBadge();
+    return resolved;
   }
 
   /// Approves a sender (from pending or from the rejected section,
@@ -273,12 +445,32 @@ class SenderApprovalService {
 
   /// Deterministic account identity: bank + masked tail, or bank +
   /// sender when messages carry no tail (Blu, PRD Appendix A.1).
+  /// Multi-sender banks (R-094): a tail-less message from another
+  /// sender of a bank that has exactly one tail-less account is
+  /// that same account, so it routes there instead of splitting
+  /// the balance across sender-scoped duplicates. With several
+  /// tail-less accounts the sender's own account wins, and a new
+  /// sender starts its own rather than guessing.
   Future<String> accountIdFor({
     required String bank,
     required String? tail,
     required String sender,
     required DateTime now,
   }) async {
+    if (tail == null) {
+      final tailLess =
+          await (_db.select(_db.bankAccounts)..where(
+                (t) =>
+                    t.bank.equals(bank) &
+                    t.accountTail.isNull() &
+                    t.deletedAt.isNull(),
+              ))
+              .get();
+      if (tailLess.length == 1) return tailLess.single.id;
+      for (final account in tailLess) {
+        if (account.senderId == sender) return account.id;
+      }
+    }
     final id = tail != null
         ? 'account:$bank:$tail'
         : 'account:$bank:sender:$sender';
