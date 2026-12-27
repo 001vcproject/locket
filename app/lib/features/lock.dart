@@ -269,12 +269,17 @@ class _PinLockPageState extends State<PinLockPage> {
           await syncReceiverPrefs(database, platform: platform);
           final drained = await platform.drainInbox();
           if (drained.isNotEmpty) {
-            await SmsInboxProcessor(database).process(drained);
+            final drainResult = await SmsInboxProcessor(database)
+                .process(drained);
             // Audit M9: delete native files only after processing
             // succeeded; a crash before this redelivers safely.
+            // R-097 M22: failed entries stay for retry (dropped
+            // poison entries ack like successes).
             await platform.ackInbox([
               for (final sms in drained)
-                if (sms.inboxId != null) sms.inboxId!,
+                if (sms.inboxId != null &&
+                    !drainResult.failedInboxIds.contains(sms.inboxId))
+                  sms.inboxId!,
             ]);
           }
           // Catch-up scan (R-043): anything the background

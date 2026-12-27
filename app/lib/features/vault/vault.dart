@@ -107,13 +107,34 @@ class VaultService {
 
   /// Title and secret are required. Error messages never echo
   /// the secret value.
+  /// R-097 H3/M32 size caps: a record must stay far below the
+  /// sync server cap; oversize is an explicit error at save
+  /// time, never a silently unsyncable row.
+  static const maxTitleChars = 200;
+  static const maxSecretChars = 10000;
+  static const maxNotesChars = 10000;
+
   static void _validate(String title, String secret) {
     if (title.trim().isEmpty) {
       throw ArgumentError('vault title must not be empty');
     }
+    if (title.trim().length > maxTitleChars) {
+      throw ArgumentError('vault title is too long');
+    }
     if (secret.isEmpty) {
       throw ArgumentError('vault secret must not be empty');
     }
+    if (secret.length > maxSecretChars) {
+      throw ArgumentError('vault secret is too long');
+    }
+  }
+
+  static String? _capNotes(String? notes) {
+    final cleaned = _clean(notes);
+    if (cleaned == null) return null;
+    return cleaned.length > maxNotesChars
+        ? cleaned.substring(0, maxNotesChars)
+        : cleaned;
   }
 
   /// A TOTP seed is validated and stored normalized (uppercase
@@ -134,14 +155,51 @@ class VaultService {
     VaultFilter filter = VaultFilter.all,
     String query = '',
   }) async {
-    final rows =
-        await (db.select(db.vaultItems)..orderBy([
-              (t) => OrderingTerm.desc(t.favorite),
-              (t) => OrderingTerm.desc(t.updatedAt),
-            ]))
-            .get();
+    // R-097 M32: list projection -- secrets and notes are not
+    // loaded for password/token rows (only TOTP seeds, which
+    // the live-code strip needs). Detail/copy fetch the full
+    // row via get(). A list of hundreds of items no longer
+    // holds every secret in memory.
+    final rows = await db
+        .customSelect(
+          'SELECT id, user_id, created_at, updated_at, deleted_at, '
+          'kind, title, username, url, favorite, totp_algorithm, '
+          'totp_digits, totp_period, totp_issuer, '
+          "CASE WHEN kind = 'totp' THEN secret ELSE '' END AS secret "
+          'FROM vault_items '
+          'ORDER BY favorite DESC, updated_at DESC;',
+        )
+        .get();
+    DateTime stamp(Object? v) => DateTime.fromMillisecondsSinceEpoch(
+      ((v as int?) ?? 0) * 1000,
+      isUtc: true,
+    );
+    final entries = [
+      for (final r in rows)
+        VaultEntry(
+          VaultItem(
+            id: r.read<String>('id'),
+            userId: r.readNullable<String>('user_id'),
+            createdAt: stamp(r.data['created_at']),
+            updatedAt: stamp(r.data['updated_at']),
+            deletedAt: r.data['deleted_at'] == null
+                ? null
+                : stamp(r.data['deleted_at']),
+            kind: r.read<String>('kind'),
+            title: r.read<String>('title'),
+            username: r.readNullable<String>('username'),
+            secret: r.read<String>('secret'),
+            url: r.readNullable<String>('url'),
+            favorite: (r.data['favorite'] as int? ?? 0) != 0,
+            totpAlgorithm: r.read<String>('totp_algorithm'),
+            totpDigits: r.read<int>('totp_digits'),
+            totpPeriod: r.read<int>('totp_period'),
+            totpIssuer: r.readNullable<String>('totp_issuer'),
+          ),
+        ),
+    ];
     final q = normalizeNoteSearch(query);
-    return rows.map(VaultEntry.new).where((e) {
+    return entries.where((e) {
       final inFilter = switch (filter) {
         VaultFilter.all => !e.trashed,
         VaultFilter.favorites => !e.trashed && e.item.favorite,
@@ -152,9 +210,6 @@ class VaultService {
       };
       if (!inFilter) return false;
       if (q.isEmpty) return true;
-      // Issuer and kind label join the haystack (phase-7 audit):
-      // searching the service name or «توکن» used to miss items
-      // whose title said neither. Secret/notes stay out.
       final haystack = normalizeNoteSearch(
         '${e.item.title} ${e.item.username ?? ''} ${e.item.url ?? ''} '
         '${e.item.totpIssuer ?? ''} ${e.kind.label}',
@@ -206,7 +261,7 @@ class VaultService {
             totpPeriod: Value(totpPeriod),
             totpIssuer: Value(_clean(totpIssuer)),
             url: Value(_clean(url)),
-            notes: Value(_clean(notes)),
+            notes: Value(_capNotes(notes)),
             favorite: Value(favorite),
           ),
         );
@@ -240,7 +295,7 @@ class VaultService {
         totpPeriod: Value(totpPeriod),
         totpIssuer: Value(_clean(totpIssuer)),
         url: Value(_clean(url)),
-        notes: Value(_clean(notes)),
+        notes: Value(_capNotes(notes)),
         favorite: Value(favorite),
         updatedAt: Value(_clock()),
       ),

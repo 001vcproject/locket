@@ -368,6 +368,27 @@ class ObligationsService {
   RemindersService get _reminders =>
       RemindersService(db, clock: _clock, scheduler: scheduler);
 
+  /// R-097 M35: payment check-then-insert is serialized and
+  /// transactional, and bumps the obligation's updatedAt so
+  /// sync sees the change. Two concurrent payments used to
+  /// both pass the remaining-amount check and overpay.
+  // Keyed by database: a plain static chain would leak a
+  // pending future across database instances (and test zones).
+  static final Expando<Future<void>> _paymentChains = Expando();
+
+  Future<T> _serializedPayment<T>(Future<T> Function() action) {
+    final prior = _paymentChains[db] ?? Future.value();
+    final run = prior.then((_) => db.transaction(action));
+    _paymentChains[db] = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<void> _touchObligation(String id, DateTime now) async {
+    await (db.update(db.obligations)..where((t) => t.id.equals(id))).write(
+      ObligationsCompanion(updatedAt: Value(now)),
+    );
+  }
+
   String _newId(String prefix) {
     final bytes = List.generate(16, (_) => _random.nextInt(256));
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -637,6 +658,26 @@ class ObligationsService {
     String? note,
     int? installmentIndex,
   }) async {
+    final result = await _serializedPayment(
+      () => _recordCashPayment(
+        id,
+        amountToman: amountToman,
+        paidAt: paidAt,
+        note: note,
+        installmentIndex: installmentIndex,
+      ),
+    );
+    if (result != null) await _afterChange(id);
+    return get(id);
+  }
+
+  Future<ObligationEntry?> _recordCashPayment(
+    String id, {
+    required int amountToman,
+    DateTime? paidAt,
+    String? note,
+    int? installmentIndex,
+  }) async {
     final entry = await get(id);
     if (entry == null) return null;
     if (amountToman <= 0) {
@@ -665,7 +706,7 @@ class ObligationsService {
             note: Value(_blankToNull(note)),
           ),
         );
-    await _afterChange(id);
+    await _touchObligation(id, now);
     return get(id);
   }
 
@@ -692,6 +733,26 @@ class ObligationsService {
   /// remaining math can never go negative. The same transaction
   /// can never settle two items.
   Future<ObligationEntry?> recordBankPayment(
+    String id, {
+    required int amountRial,
+    required DateTime paidAt,
+    required String transactionId,
+    int? installmentIndex,
+  }) async {
+    final result = await _serializedPayment(
+      () => _recordBankPayment(
+        id,
+        amountRial: amountRial,
+        paidAt: paidAt,
+        transactionId: transactionId,
+        installmentIndex: installmentIndex,
+      ),
+    );
+    if (result != null) await _afterChange(id);
+    return get(id);
+  }
+
+  Future<ObligationEntry?> _recordBankPayment(
     String id, {
     required int amountRial,
     required DateTime paidAt,
@@ -748,24 +809,32 @@ class ObligationsService {
             installmentIndex: Value(installmentIndex),
           ),
         );
-    await _afterChange(id);
+    await _touchObligation(id, now);
     return get(id);
   }
 
   /// Undoes one recorded payment (soft delete).
   Future<ObligationEntry?> deletePayment(String paymentId) async {
-    final payment = await (db.select(
-      db.obligationPayments,
-    )..where((t) => t.id.equals(paymentId))).getSingleOrNull();
-    if (payment == null) return null;
-    final now = _clock();
-    await (db.update(
-      db.obligationPayments,
-    )..where((t) => t.id.equals(paymentId))).write(
-      ObligationPaymentsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
-    );
-    await _afterChange(payment.obligationId);
-    return get(payment.obligationId);
+    final obligationId = await _serializedPayment(() async {
+      final payment = await (db.select(
+        db.obligationPayments,
+      )..where((t) => t.id.equals(paymentId))).getSingleOrNull();
+      if (payment == null) return null;
+      final now = _clock();
+      await (db.update(
+        db.obligationPayments,
+      )..where((t) => t.id.equals(paymentId))).write(
+        ObligationPaymentsCompanion(
+          deletedAt: Value(now),
+          updatedAt: Value(now),
+        ),
+      );
+      await _touchObligation(payment.obligationId, now);
+      return payment.obligationId;
+    });
+    if (obligationId == null) return null;
+    await _afterChange(obligationId);
+    return get(obligationId);
   }
 
   /// Marks a check bounced/returned, or clears the mark with
@@ -799,8 +868,14 @@ class ObligationsService {
       if (due == null) {
         if (reminderId != null) {
           await _reminders.delete(reminderId);
-          await (db.update(db.obligations)..where((t) => t.id.equals(id)))
-              .write(const ObligationsCompanion(reminderId: Value(null)));
+          await (db.update(
+            db.obligations,
+          )..where((t) => t.id.equals(id))).write(
+            ObligationsCompanion(
+              reminderId: const Value(null),
+              updatedAt: Value(_clock()),
+            ),
+          );
         }
         return;
       }
@@ -817,7 +892,10 @@ class ObligationsService {
       if (reminderId == null) {
         final created = await _reminders.create(draft);
         await (db.update(db.obligations)..where((t) => t.id.equals(id))).write(
-          ObligationsCompanion(reminderId: Value(created.reminder.id)),
+          ObligationsCompanion(
+            reminderId: Value(created.reminder.id),
+            updatedAt: Value(_clock()),
+          ),
         );
       } else {
         final updated = await _reminders.update(reminderId, draft);
@@ -826,7 +904,10 @@ class ObligationsService {
           await (db.update(
             db.obligations,
           )..where((t) => t.id.equals(id))).write(
-            ObligationsCompanion(reminderId: Value(created.reminder.id)),
+            ObligationsCompanion(
+              reminderId: Value(created.reminder.id),
+              updatedAt: Value(_clock()),
+            ),
           );
         }
       }

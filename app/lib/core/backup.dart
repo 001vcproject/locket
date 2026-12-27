@@ -117,7 +117,11 @@ class BackupService {
   /// cannot make restore allocate unbounded memory (DoS guard).
   static const _maxKdfMemoryKiB = 262144;
   static const _maxKdfIterations = 10;
-  static const _maxFileBytes = 512 * 1024 * 1024;
+
+  /// R-097 M15: public so the file picker can reject by size
+  /// BEFORE reading the whole file into memory.
+  static const maxFileBytes = 256 * 1024 * 1024;
+  static const _maxFileBytes = maxFileBytes;
 
   final LocketDatabase _db;
   final PinKdfParams _kdfParams;
@@ -186,6 +190,22 @@ class BackupService {
     // strip them instead of restoring them.
     tables.removeWhere((name, _) => excludedTables.contains(name));
     final current = await _currentTables();
+    // R-097 M14: a same-schema backup missing a table is
+    // truncated/corrupt -- refuse instead of wiping that table
+    // (the old code deleted every current table, then inserted
+    // only what the backup carried). An older-schema backup
+    // legitimately predates newer tables; those tables are
+    // left untouched below rather than wiped.
+    if (schemaVersion == _db.schemaVersion) {
+      for (final name in current.keys) {
+        if (!excludedTables.contains(name) && !tables.containsKey(name)) {
+          throw BackupException(
+            BackupErrorKind.corrupted,
+            'Backup is missing table $name.',
+          );
+        }
+      }
+    }
     final columnInfo = await _currentColumnInfo();
     // Validate everything before writing anything. Audit L-05:
     // an older backup (schemaVersion <= current, checked above)
@@ -244,7 +264,10 @@ class BackupService {
       // deferred inside the transaction; defer so replace order
       // never matters as module tables gain foreign keys.
       await _db.customStatement('PRAGMA defer_foreign_keys = ON;');
-      for (final name in current.keys) {
+      // Only tables the backup actually carries are replaced
+      // (R-097 M14); excluded tables are cleared explicitly
+      // below as before.
+      for (final name in tables.keys) {
         await _db.customStatement('DELETE FROM ${_quote(name)};');
       }
       for (final entry in tables.entries) {

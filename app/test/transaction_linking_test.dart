@@ -269,14 +269,14 @@ void main() {
         dueDay: 9,
       ),
     );
-    expect(
-      () => linking.linkObligation('t1', other.obligation.id),
+    await expectLater(
+      linking.linkObligation('t1', other.obligation.id),
       throwsStateError,
     );
     // Direction mismatch is refused on the manual path too.
     await tx('t2', 'credit', 4000000);
-    expect(
-      () => linking.linkObligation('t2', entry.obligation.id),
+    await expectLater(
+      linking.linkObligation('t2', entry.obligation.id),
       throwsArgumentError,
     );
 

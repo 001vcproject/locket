@@ -25,6 +25,7 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterFragmentActivity() {
     private var smsPermissionResult: MethodChannel.Result? = null
     private var reminderPermissionResult: MethodChannel.Result? = null
+    @Volatile private var destroyed = false
 
     // Audit R-096 L-16: SMS inbox decrypt/query work runs on a
     // single background thread, never the Android main thread;
@@ -35,10 +36,15 @@ class MainActivity : FlutterFragmentActivity() {
         ioExecutor.execute {
             try {
                 val value = block()
-                runOnUiThread { result.success(value) }
+                // R-097 M27: never reply into a destroyed engine.
+                if (!destroyed) runOnUiThread {
+                    if (!destroyed) result.success(value)
+                }
             } catch (e: Exception) {
-                runOnUiThread {
-                    result.error("io_error", e.javaClass.simpleName, null)
+                if (!destroyed) runOnUiThread {
+                    if (!destroyed) {
+                        result.error("io_error", e.javaClass.simpleName, null)
+                    }
                 }
             }
         }
@@ -55,10 +61,22 @@ class MainActivity : FlutterFragmentActivity() {
         reminderPermissionResult?.error(
             "superseded", "replaced by a new request", null,
         )
-        claimReminderPermissionResult(result)
+        // R-097 H1: this was a self-call (infinite recursion ->
+        // StackOverflowError crash on the first notification
+        // permission request); assign like the SMS variant.
+        reminderPermissionResult = result
     }
 
     override fun onDestroy() {
+        // R-097 M27: close pending permission futures instead of
+        // leaking them across recreation; stop IO replies.
+        destroyed = true
+        smsPermissionResult?.error("destroyed", "activity destroyed", null)
+        smsPermissionResult = null
+        reminderPermissionResult?.error(
+            "destroyed", "activity destroyed", null,
+        )
+        reminderPermissionResult = null
         ioExecutor.shutdown()
         super.onDestroy()
     }
@@ -186,7 +204,8 @@ class MainActivity : FlutterFragmentActivity() {
                 "ackInbox" -> {
                     val args = call.arguments as? Map<*, *>
                     val ids = (args?.get("ids") as? List<*>)
-                        ?.filterIsInstance<String>() ?: emptyList()
+                        ?.filterIsInstance<String>()?.take(1000)
+                        ?: emptyList()
                     runIo(result) {
                         SmsInboxStore.ack(this, ids)
                         null
@@ -297,17 +316,22 @@ class MainActivity : FlutterFragmentActivity() {
             when (call.method) {
                 "syncReminders" -> {
                     val args = call.arguments as? Map<*, *>
-                    val rawItems = args?.get("items") as? List<*> ?: emptyList<Any>()
+                    // R-097 M28: bound the mirrored schedule.
+                    val rawItems = (args?.get("items") as? List<*>)
+                        ?.take(500) ?: emptyList<Any>()
                     val items = rawItems.mapNotNull { raw ->
                         val map = raw as? Map<*, *> ?: return@mapNotNull null
                         val id = map["id"] as? String ?: return@mapNotNull null
                         val fireAtMs = (map["fireAtMs"] as? Number)?.toLong()
                             ?: return@mapNotNull null
+                        if (id.length > 256) return@mapNotNull null
                         ReminderStore.Item(
                             id = id,
                             fireAtMs = fireAtMs,
-                            title = map["title"] as? String ?: "",
-                            body = map["body"] as? String ?: "",
+                            title = (map["title"] as? String ?: "")
+                                .take(500),
+                            body = (map["body"] as? String ?: "")
+                                .take(2000),
                         )
                     }
                     runIo(result) {

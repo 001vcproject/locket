@@ -211,6 +211,8 @@ class TransactionsService {
     // the whole table three times per list load. Search keeps
     // the normalized in-Dart match (Persian folding), debounced
     // by the page.
+    final safeLimit = limit < 1 ? 1 : (limit > 500 ? 500 : limit);
+    final safeOffset = offset < 0 ? 0 : offset;
     if (normalizeFa(filter.query).isEmpty &&
         filterDigits(filter.query).isEmpty) {
       final query = _baseQuery(filter)
@@ -223,11 +225,11 @@ class TransactionsService {
           ),
           (t) => OrderingTerm.desc(t.id),
         ])
-        ..limit(limit, offset: offset);
+        ..limit(safeLimit, offset: safeOffset);
       return _decorate(await query.get(), suggest: suggest);
     }
     final rows = await _filtered(filter);
-    final slice = rows.skip(offset).take(limit).toList();
+    final slice = rows.skip(safeOffset).take(safeLimit).toList();
     return _decorate(slice, suggest: suggest);
   }
 
@@ -310,10 +312,19 @@ class TransactionsService {
         if (tx.transferGroupId != null) 'انتقال داخلی',
       ].join(' '),
     );
-    if (needle.isNotEmpty && haystack.contains(needle)) return true;
-    // Amount search in Toman digits, Persian or Latin.
-    return digits.isNotEmpty &&
-        rialToToman(tx.amountRial).toString().contains(digits);
+    // R-097 M37: tokenized search -- every word must match the
+    // haystack or the amount digits, so «خرید ۵۰۰» finds the
+    // purchase instead of requiring the whole string verbatim.
+    final amountDigits = rialToToman(tx.amountRial.abs()).toString();
+    final tokens = needle.split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
+    if (tokens.isEmpty) {
+      return digits.isNotEmpty && amountDigits.contains(digits);
+    }
+    return tokens.every((token) {
+      if (haystack.contains(token)) return true;
+      final tokenDigits = filterDigits(token);
+      return tokenDigits.isNotEmpty && amountDigits.contains(tokenDigits);
+    });
   }
 
   Future<Map<String, BankAccount>> _accountMap() async {

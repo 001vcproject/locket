@@ -34,6 +34,11 @@ class SettingsPersistence {
   static bool _listening = false;
   static final List<Future<void>> _pending = [];
 
+  /// R-097 M17: per-key write chain. Rapid toggles raced the
+  /// select-then-insert and could land out of order, leaving
+  /// the older value stored.
+  static final Map<String, Future<void>> _writeChains = {};
+
   /// key -> (notifier, encode, decode-and-apply, mirrored)
   static final Map<String, _Setting> _settings = {
     'hide_amounts': _bool(hideAmountsSetting, mirrored: true),
@@ -122,6 +127,12 @@ class SettingsPersistence {
   /// and persist every later change.
   static Future<void> attach(LocketDatabase db) async {
     _ensureListening();
+    if (!identical(_db, db)) {
+      // Write chains belong to the previous database instance;
+      // carrying them over would queue this database's writes
+      // behind futures that may never settle.
+      _writeChains.clear();
+    }
     _db = db;
     await _loadFromDb(seedMissing: true);
   }
@@ -140,7 +151,10 @@ class SettingsPersistence {
   /// Before locking/closing the database. Change listeners stay
   /// registered but write nowhere until the next [attach]; the
   /// mirror still updates so appearance survives.
-  static void detach() => _db = null;
+  static void detach() {
+    _db = null;
+    _writeChains.clear();
+  }
 
   /// Awaits queued writes (tests, and before lock if needed).
   static Future<void> flush() async {
@@ -157,6 +171,7 @@ class SettingsPersistence {
     _db = null;
     _mirror = null;
     _pending.clear();
+    _writeChains.clear();
   }
 
   static Future<void> _loadFromDb({required bool seedMissing}) async {
@@ -219,7 +234,14 @@ class SettingsPersistence {
     );
   }
 
-  static Future<void> _writeDb(
+  static Future<void> _writeDb(String key, String value, {bool seed = false}) {
+    final prior = _writeChains[key] ?? Future.value();
+    final run = prior.then((_) => _writeDbNow(key, value, seed: seed));
+    _writeChains[key] = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
+  static Future<void> _writeDbNow(
     String key,
     String value, {
     bool seed = false,

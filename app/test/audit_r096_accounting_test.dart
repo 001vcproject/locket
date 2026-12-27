@@ -248,7 +248,11 @@ void main() {
       await senders.approve('SamanBank');
       final next = _sms('SamanBank', _samanTx(6000000), 10);
       await boomOnTxInsert();
-      await expectLater(processor.process([next]), throwsA(anything));
+      // R-097 M22: a failing message no longer aborts the drain;
+      // it is reported failed for redelivery (poison-pill drop
+      // only after 3 attempts), still fully rolled back.
+      final failedRun = await processor.process([next]);
+      expect(failedRun.failed, 1);
       await db.customStatement('DROP TRIGGER boom');
       // Nothing half-landed: no inbox item for the failed message.
       expect(await db.select(db.smsInboxItems).get(), hasLength(1));

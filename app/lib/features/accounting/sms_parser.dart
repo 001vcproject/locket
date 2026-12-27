@@ -866,8 +866,41 @@ String? _tailOf(String raw) {
   return digits.substring(digits.length - 4);
 }
 
+/// R-097 M18: free-text fields (merchant/description/channel)
+/// are capped and long digit runs (card/account/phone/OTP
+/// shaped) are redacted to their last 4 digits, so a crafted
+/// or chatty SMS cannot plant a full number in a synced,
+/// searchable field.
+String? _cleanFreeText(String? raw, int maxChars) {
+  if (raw == null) return null;
+  var text = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+  text = text.replaceAllMapped(RegExp(r'[0-9][0-9\s\-]{6,}[0-9]'), (m) {
+    final digits = m.group(0)!.replaceAll(RegExp(r'[^0-9]'), '');
+    return digits.length >= 7
+        ? '••••${digits.substring(digits.length - 4)}'
+        : m.group(0)!;
+  });
+  text = text.replaceAll(RegExp(r'https?://\S+'), '');
+  if (text.length > maxChars) text = text.substring(0, maxChars).trim();
+  return text.isEmpty ? null : text;
+}
+
+bool _isJalaliLeap(int year) {
+  // 33-year cycle approximation used by the Jalali calendar.
+  const leaps = {1, 5, 9, 13, 17, 22, 26, 30};
+  return leaps.contains(year % 33);
+}
+
 bool _validDate(int? year, int month, int day, int? hour, int? minute) {
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  // R-097 M19: Jalali month lengths (31/30/29-30 Esfand); a
+  // stamp like 1405/12/31 is not a real date.
+  final maxDay = month <= 6
+      ? 31
+      : month <= 11
+      ? 30
+      : (year != null && _isJalaliLeap(year) ? 30 : 29);
+  if (day > maxDay) return false;
   if (year != null && (year < 1300 || year > 1500)) return false;
   if (hour != null && (hour < 0 || hour > 23)) return false;
   if (minute != null && (minute < 0 || minute > 59)) return false;
@@ -1090,7 +1123,10 @@ ParsedSms parseBankSms(String body, {String? sender}) {
 }
 
 ParsedSms _parse(String body, {String? sender}) {
-  final text = normalizeSmsText(body).trim();
+  // R-097 M19: bound regex work on adversarial input; a real
+  // bank SMS is far below this.
+  final bounded = body.length > 8000 ? body.substring(0, 8000) : body;
+  final text = normalizeSmsText(bounded).trim();
   if (text.isEmpty) {
     return const ParsedSms(
       kind: SmsKind.unparsed,
@@ -1126,10 +1162,12 @@ ParsedSms _parse(String body, {String? sender}) {
           ? ParseConfidence.low
           : ParseConfidence.high,
       direction: TxDirection.debit,
-      amountRial: amountMatch == null
+      amountRial:
+          amountMatch == null ||
+              !_isPlausibleMoney(amountMatch.group(1)!, amountMatch.group(2))
           ? null
           : _toRial(amountMatch.group(1)!, amountMatch.group(2)),
-      merchant: merchant,
+      merchant: _cleanFreeText(merchant, 80),
       typeHint: TxTypeHint.purchase,
       issues: const ['otp code discarded'],
     );
@@ -1171,7 +1209,9 @@ ParsedSms _parse(String body, {String? sender}) {
       ? null
       : _tailOf(accountMatch.group(1)!);
   final feeMatch = _feePattern.firstMatch(text);
-  final feeRial = feeMatch == null
+  final feeRial =
+      feeMatch == null ||
+          !_isPlausibleMoney(feeMatch.group(1)!, feeMatch.group(2))
       ? null
       : _toRial(feeMatch.group(1)!, feeMatch.group(2));
   final channelMatch = _channelPattern.firstMatch(text);
@@ -1410,8 +1450,8 @@ ParsedSms _parse(String body, {String? sender}) {
     accountTail: accountTail,
     occurredAt: occurredAt,
     typeHint: _typeHint('$text ${description ?? ''}'),
-    channel: channel,
-    description: description,
+    channel: _cleanFreeText(channel, 60),
+    description: _cleanFreeText(description, 120),
     bankLikeScore: score,
     issues: issues,
   );

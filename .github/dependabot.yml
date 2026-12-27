@@ -1,0 +1,11 @@
+# R-097: keep pinned action SHAs and pub dependencies fresh.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: pub
+    directory: /app
+    schedule:
+      interval: weekly

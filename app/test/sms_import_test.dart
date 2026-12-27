@@ -371,9 +371,13 @@ void main() {
     final drained = await processor.process([sms]);
     expect(drained.duplicates, 1);
     final accounts = await db.select(db.bankAccounts).get();
-    expect(accounts, hasLength(1));
-    expect(accounts.single.bank, 'blu');
-    expect(accounts.single.balanceRial, 13000000);
+    // R-097 M23: the emptied unknown account is soft-deleted,
+    // not hard-deleted, so its settings/decision survive sync.
+    final live = accounts.where((a) => a.deletedAt == null).toList();
+    expect(live, hasLength(1));
+    expect(accounts.where((a) => a.deletedAt != null), hasLength(1));
+    expect(live.single.bank, 'blu');
+    expect(live.single.balanceRial, 13000000);
     expect(await db.select(db.bankTransactions).get(), hasLength(1));
     final sender = await db.select(db.smsSenders).getSingle();
     expect(sender.bank, 'blu');

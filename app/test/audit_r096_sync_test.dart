@@ -435,7 +435,9 @@ void main() {
   test('L-20 device-local settings never queue, push or apply', () async {
     await a.addSetting('wifi_only', 'true');
     await a.addSetting('text_scale_percent', '160');
+    // R-097 M5: hide_amounts is device-local too now.
     await a.addSetting('hide_amounts', 'true');
+    await a.addSetting('category_suggest', 'true');
     final result = await a.engine.syncNow(manual: true);
     expect(result.pending, 0);
     // Only the syncable setting was uploaded.
@@ -479,7 +481,9 @@ void main() {
     };
     await b.engine.syncNow(manual: true);
     expect(await b.settingValue('wifi_only'), 'false');
-    expect(await b.settingValue('hide_amounts'), 'true');
+    // R-097 M5: hide_amounts no longer travels to device b.
+    expect(await b.settingValue('hide_amounts'), isNull);
+    expect(await b.settingValue('category_suggest'), 'true');
   });
 
   test('L-20 stored offline simulation is forced off on load', () async {

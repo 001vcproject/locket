@@ -284,6 +284,16 @@ class _LocketShellState extends State<LocketShell> with WidgetsBindingObserver {
     SettingsPersistence.detach();
     // Await the note flush started above before closing the DB.
     await noteFlush;
+    // R-097 M34: let an in-flight sync run settle (bounded)
+    // before closing the database under it; stopAll above
+    // already prevents new batches, this drains the current
+    // request so its shadow/queue writes land cleanly.
+    try {
+      await SyncEngine.quiesce().timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // A hung request must not block locking forever; the
+      // queue/shadow are transactional and recover next unlock.
+    }
     await widget.database?.close();
   }
 

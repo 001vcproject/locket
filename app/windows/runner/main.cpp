@@ -18,8 +18,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugin lock is in-process only), losing secure-storage
   // updates and duplicating sync engines. A second launch
   // focuses the running window and exits.
-  HANDLE mutex = ::CreateMutexW(nullptr, TRUE, L"ir.locket.locket.single");
-  if (mutex != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
+  // R-097 M30: fail closed if the guard cannot be created --
+  // running unguarded risks two processes corrupting the
+  // shared DB/secure store. The Local\ namespace scopes the
+  // guard to this logon session (the store is per-user).
+  HANDLE mutex =
+      ::CreateMutexW(nullptr, TRUE, L"Local\\ir.locket.locket.single");
+  if (mutex == nullptr) {
+    return EXIT_FAILURE;
+  }
+  if (::GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = ::FindWindowW(nullptr, L"Locket");
     if (existing != nullptr) {
       ::ShowWindow(existing, SW_RESTORE);

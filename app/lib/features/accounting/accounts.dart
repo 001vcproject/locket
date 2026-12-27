@@ -238,7 +238,8 @@ class AccountsService {
     };
     final pendingRow = await _db
         .customSelect(
-          "SELECT COUNT(*) AS c FROM sms_senders WHERE status = 'pending';",
+          "SELECT COUNT(*) AS c FROM sms_senders "
+          "WHERE status = 'pending' AND deleted_at IS NULL;",
         )
         .getSingle();
     final pendingCount = pendingRow.read<int>('c');
@@ -329,21 +330,34 @@ class AccountsService {
     // days from real transactions, walked back from today's
     // total so the last point is the authoritative balance.
     var trend = const <int>[];
-    if (visibleIds.isNotEmpty) {
+    // R-097 M37: trend walks back from the counted total, so it
+    // must sum the same counted accounts (not every visible
+    // one), exclude adjustments like the month summary, and
+    // stop at now (future-dated rows pushed the last point
+    // past the authoritative balance).
+    final countedIds = [
+      for (final v in visible)
+        if (v.account.countedInTotal) v.account.id,
+    ];
+    if (countedIds.isNotEmpty) {
       final nowUtc = now ?? DateTime.now().toUtc();
       final startSec = nowUtc.millisecondsSinceEpoch ~/ 1000 - 30 * 86400;
+      final endSec = nowUtc.millisecondsSinceEpoch ~/ 1000;
       final rows = await _db
           .customSelect(
             'SELECT CAST(coalesce(in_text_at, occurred_at) / 86400 AS INTEGER) AS day, '
             "SUM(CASE WHEN direction = 'credit' THEN amount_rial "
             'ELSE -(amount_rial + coalesce(fee_rial, 0)) END) AS net '
             'FROM bank_transactions WHERE deleted_at IS NULL '
-            'AND account_id IN (${List.filled(visibleIds.length, '?').join(',')}) '
+            "AND source <> 'adjustment' "
+            'AND account_id IN (${List.filled(countedIds.length, '?').join(',')}) '
             'AND coalesce(in_text_at, occurred_at) >= ? '
+            'AND coalesce(in_text_at, occurred_at) <= ? '
             'GROUP BY day ORDER BY day;',
             variables: [
-              for (final id in visibleIds) Variable<String>(id),
+              for (final id in countedIds) Variable<String>(id),
               Variable<int>(startSec),
+              Variable<int>(endSec),
             ],
           )
           .get();
@@ -395,31 +409,50 @@ class AccountsService {
     final targetId = account.accountTail != null
         ? 'account:$bankId:${account.accountTail}'
         : 'account:$bankId:sender:${account.senderId ?? accountId}';
-    final target = await (_db.select(
-      _db.bankAccounts,
-    )..where((t) => t.id.equals(targetId))).getSingleOrNull();
-    if (target == null || target.id == accountId) {
-      await _write(accountId, BankAccountsCompanion(bank: Value(bankId)));
-    } else {
-      await (_db.update(
-        _db.bankTransactions,
-      )..where((t) => t.accountId.equals(accountId))).write(
-        BankTransactionsCompanion(
-          accountId: Value(target.id),
-          updatedAt: Value(now),
-        ),
-      );
-      await (_db.delete(
+    // R-097 M36: the whole merge (move transactions, retire the
+    // emptied card, relabel the sender) is one transaction; a
+    // crash mid-merge used to leave transactions split across
+    // two cards. R-097 M23: the emptied card soft-deletes so
+    // sync propagates a tombstone row and settings survive.
+    await _db.transaction(() async {
+      final target = await (_db.select(
         _db.bankAccounts,
-      )..where((t) => t.id.equals(accountId))).go();
-    }
-    if (account.senderId != null) {
-      await (_db.update(
-        _db.smsSenders,
-      )..where((t) => t.senderId.equals(account.senderId!))).write(
-        SmsSendersCompanion(bank: Value(bankId), updatedAt: Value(now)),
-      );
-    }
+      )..where((t) => t.id.equals(targetId))).getSingleOrNull();
+      if (target == null || target.id == accountId) {
+        await _write(accountId, BankAccountsCompanion(bank: Value(bankId)));
+      } else {
+        if (target.deletedAt != null) {
+          await (_db.update(
+            _db.bankAccounts,
+          )..where((t) => t.id.equals(target.id))).write(
+            BankAccountsCompanion(
+              deletedAt: const Value(null),
+              updatedAt: Value(now),
+            ),
+          );
+        }
+        await (_db.update(
+          _db.bankTransactions,
+        )..where((t) => t.accountId.equals(accountId))).write(
+          BankTransactionsCompanion(
+            accountId: Value(target.id),
+            updatedAt: Value(now),
+          ),
+        );
+        await (_db.update(
+          _db.bankAccounts,
+        )..where((t) => t.id.equals(accountId))).write(
+          BankAccountsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
+        );
+      }
+      if (account.senderId != null) {
+        await (_db.update(
+          _db.smsSenders,
+        )..where((t) => t.senderId.equals(account.senderId!))).write(
+          SmsSendersCompanion(bank: Value(bankId), updatedAt: Value(now)),
+        );
+      }
+    });
     await ReconciliationService(_db).reconcileAll(fullHistory: true);
   }
 

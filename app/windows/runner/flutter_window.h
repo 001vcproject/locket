@@ -40,6 +40,12 @@ class FlutterWindow : public Win32Window {
   // clipboard history/cloud, clear without reading.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       clipboard_channel_;
+
+  // R-097 M29: clipboard sequence number of our sensitive
+  // copy; clear only when it is unchanged (plus our unique
+  // marker format), so another app's sensitive copy -- which
+  // also carries the generic exclusion format -- survives.
+  unsigned long clipboard_sequence_ = 0;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -25,6 +25,8 @@ import '../design/toast.dart';
 import '../design/tokens.dart';
 import 'account/auth_page.dart';
 import 'account/auth_service.dart';
+import 'account/sync_engine.dart' show syncStatus, SyncStatus;
+import 'account/sync_key_service.dart';
 import 'account/devices_page.dart';
 import 'accounting/discrepancy_page.dart';
 import 'accounting/senders_page.dart';
@@ -200,7 +202,12 @@ class _MorePageState extends State<MorePage> {
     if (confirmed != true || !mounted) return;
     setState(() => _signingOut = true);
     try {
+      // R-097 H5: constructing the key service registers the
+      // centralized sign-out cleanup (cached data key) for this
+      // database, so More can never leave it behind again.
+      SyncKeyService(auth: _auth, database: widget.database);
       await _auth.signOut();
+      syncStatus.value = const SyncStatus();
       if (!mounted) return;
       setState(() => _session = null);
       showSadafToast(context, message: 'از حساب خارج شدید');
@@ -900,12 +907,7 @@ class _PinConfirmSheetState extends State<_PinConfirmSheet> {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(
-      16,
-      4,
-      16,
-      20,
-    ),
+    padding: EdgeInsets.fromLTRB(16, 4, 16, 20),
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

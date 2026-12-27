@@ -209,6 +209,17 @@ class AppLockService {
   final Stopwatch _mono = Stopwatch()..start();
   Duration? _monoLockedUntilElapsed;
 
+  /// R-097 M13: serialize PIN operations. Concurrent unlock()
+  /// calls each read the same attempt counter and each wrote
+  /// attempts+1, so parallel guesses shared one lockout step.
+  Future<void> _pinChain = Future.value();
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final run = _pinChain.then((_) => action());
+    _pinChain = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
   /// Backoff after the n-th consecutive wrong PIN (1-based). The
   /// first typo costs one second; guessing quickly becomes useless.
   static Duration lockoutForAttempt(int failedAttempts) {
@@ -243,7 +254,9 @@ class AppLockService {
   /// record. Returns the database passphrase for the new device key.
   /// Refuses to overwrite an existing PIN: replacing it would orphan
   /// the encrypted database.
-  Future<String> setupPin(String pin) async {
+  Future<String> setupPin(String pin) => _serialized(() => _setupPin(pin));
+
+  Future<String> _setupPin(String pin) async {
     if (!isValidPin(pin)) {
       // Never echo the PIN itself into an error/log (phase-4 audit).
       throw ArgumentError('PIN must be 4 or 6 digits.');
@@ -261,7 +274,9 @@ class AppLockService {
   /// attempt counter resets and the database passphrase is returned.
   /// On failure the counter and lockout deadline persist before
   /// [WrongPinException] is thrown, so a restart keeps the delay.
-  Future<String> unlock(String pin) async {
+  Future<String> unlock(String pin) => _serialized(() => _unlock(pin));
+
+  Future<String> _unlock(String pin) async {
     final record = await _readRecord();
     if (record == null) {
       throw StateError('No PIN is set on this device.');

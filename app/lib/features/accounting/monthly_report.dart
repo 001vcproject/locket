@@ -245,7 +245,10 @@ MonthlyReport computeMonthlyReport({
     if (!inMonth && !inPrevious) continue;
 
     final credit = tx.direction == TxDirection.credit.name;
-    final fee = tx.feeRial ?? 0;
+    // R-097 M37: direction carries the sign; a crafted negative
+    // amount/fee must not invert income/expense.
+    final fee = (tx.feeRial ?? 0).abs();
+    final amount = tx.amountRial.abs();
 
     // Amounts this row contributes to income/expense, under the
     // same rules as the Home summary: adjustments and transfer
@@ -253,7 +256,7 @@ MonthlyReport computeMonthlyReport({
     var rowIncome = 0, rowExpense = 0;
     if (tx.source == 'adjustment') {
       if (inMonth) {
-        adjustmentNet += credit ? tx.amountRial : -tx.amountRial;
+        adjustmentNet += credit ? amount : -amount;
         adjustmentCount++;
       }
       continue;
@@ -261,13 +264,13 @@ MonthlyReport computeMonthlyReport({
     if (tx.transferGroupId != null) {
       if (inMonth) {
         transferGroups.add(tx.transferGroupId!);
-        if (credit) transferRial += tx.amountRial;
+        if (credit) transferRial += amount;
       }
       if (!credit) rowExpense = fee;
     } else if (credit) {
-      rowIncome = tx.amountRial;
+      rowIncome = amount;
     } else {
-      rowExpense = tx.amountRial + fee;
+      rowExpense = amount + fee;
     }
 
     if (inPrevious) {

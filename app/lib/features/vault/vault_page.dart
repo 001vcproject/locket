@@ -340,10 +340,15 @@ class _VaultPageState extends State<VaultPage> {
     switch (action) {
       case 'copy':
         // A TOTP row copies the live code, never the seed.
+        // R-097 M32: list rows are projections without the
+        // secret; fetch the full row only for this copy.
+        final full = entry.kind == VaultKind.totp
+            ? null
+            : await _service?.get(entry.item.id);
         await _copy(
           entry.kind == VaultKind.totp
               ? totpAt(entry.totpConfig!, _freshNow).code
-              : entry.item.secret,
+              : (full?.item.secret ?? ''),
           entry.kind.label,
         );
       case 'favorite':
@@ -608,80 +613,83 @@ class _VaultPageState extends State<VaultPage> {
   /// Live TOTP strip (V01, filter همه): tap copies the code
   /// (never the seed); screenshot guard is already active on
   /// the vault tab.
-  Widget _totpStrip(List<VaultEntry> codes) => SizedBox(
-    height: 144,
-    child: ListView.separated(
-      scrollDirection: Axis.horizontal,
-      itemCount: codes.length,
-      separatorBuilder: (_, _) => const SizedBox(width: 12),
-      itemBuilder: (context, i) {
-        final e = codes[i];
-        // Audit L-14: the single semantics label carries the code
-        // digit by digit in Persian (child semantics excluded).
-        const fa = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-        final spoken = totpAt(e.totpConfig!, _freshNow)
-            .code
-            .split('')
-            .map((c) => int.tryParse(c) == null ? c : fa[int.parse(c)])
-            .join(' ');
-        return SizedBox(
-          width: 196,
-          child: SadafPressable(
-            semanticLabel: 'کپی کد یک‌بارمصرف ${e.item.title}، $spoken',
-            onTap: () =>
-                _copy(totpAt(e.totpConfig!, _freshNow).code, 'کد یک‌بارمصرف'),
-            child: Container(
-              padding: const EdgeInsets.all(SadafSpace.s4),
-              decoration: BoxDecoration(
-                color: SadafColor.row,
-                borderRadius: BorderRadius.circular(SadafRadius.lg),
-                border: Border.all(color: SadafColor.edge),
-                boxShadow: const [SadafShadow.surface],
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    e.item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: sadafText(
-                      SadafType.sm,
-                      FontWeight.w600,
-                      SadafColor.ink2,
-                    ),
-                  ),
-                  const Spacer(),
-                  ValueListenableBuilder<DateTime>(
-                    valueListenable: _now,
-                    builder: (_, now, _) => _TotpDigits(
-                      config: e.totpConfig!,
-                      now: now,
-                      fontSize: 26,
-                    ),
-                  ),
-                  const SizedBox(height: SadafSpace.s2),
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.copy_outlined,
-                        size: 18,
-                        color: SadafColor.ink2,
+  Widget _totpStrip(List<VaultEntry> codes) => LayoutBuilder(
+    builder: (context, constraints) => SizedBox(
+      height: 144,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: codes.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, i) {
+          final e = codes[i];
+          // Audit L-14: the single semantics label carries the code
+          // digit by digit in Persian (child semantics excluded).
+          const fa = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+          final spoken = totpAt(e.totpConfig!, _freshNow).code
+              .split('')
+              .map((c) => int.tryParse(c) == null ? c : fa[int.parse(c)])
+              .join(' ');
+          return SizedBox(
+            // R-097 visual audit: a single code fills the strip
+            // instead of leaving a void beside a 196dp card.
+            width: codes.length == 1 ? constraints.maxWidth : 196,
+            child: SadafPressable(
+              semanticLabel: 'کپی کد یک‌بارمصرف ${e.item.title}، $spoken',
+              onTap: () =>
+                  _copy(totpAt(e.totpConfig!, _freshNow).code, 'کد یک‌بارمصرف'),
+              child: Container(
+                padding: const EdgeInsets.all(SadafSpace.s4),
+                decoration: BoxDecoration(
+                  color: SadafColor.row,
+                  borderRadius: BorderRadius.circular(SadafRadius.lg),
+                  border: Border.all(color: SadafColor.edge),
+                  boxShadow: const [SadafShadow.surface],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      e.item.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: sadafText(
+                        SadafType.sm,
+                        FontWeight.w600,
+                        SadafColor.ink2,
                       ),
-                      const Spacer(),
-                      ValueListenableBuilder<DateTime>(
-                        valueListenable: _now,
-                        builder: (_, now, _) =>
-                            _TotpRing(config: e.totpConfig!, now: now),
+                    ),
+                    const Spacer(),
+                    ValueListenableBuilder<DateTime>(
+                      valueListenable: _now,
+                      builder: (_, now, _) => _TotpDigits(
+                        config: e.totpConfig!,
+                        now: now,
+                        fontSize: 26,
                       ),
-                    ],
-                  ),
-                ],
+                    ),
+                    const SizedBox(height: SadafSpace.s2),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.copy_outlined,
+                          size: 18,
+                          color: SadafColor.ink2,
+                        ),
+                        const Spacer(),
+                        ValueListenableBuilder<DateTime>(
+                          valueListenable: _now,
+                          builder: (_, now, _) =>
+                              _TotpRing(config: e.totpConfig!, now: now),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     ),
   );
 
@@ -1689,7 +1697,9 @@ class _VaultEditorPageState extends State<VaultEditorPage>
 
   bool get _canSave =>
       _title.text.trim().isNotEmpty &&
+      _title.text.trim().length <= VaultService.maxTitleChars &&
       _secret.text.isNotEmpty &&
+      _secret.text.length <= VaultService.maxSecretChars &&
       _totpSecretValid &&
       !_saving;
 

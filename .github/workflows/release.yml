@@ -30,11 +30,17 @@ on:
 permissions:
   contents: read
 
+# R-097: never run two releases at once; never cancel one.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   android:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Validate version input
@@ -48,11 +54,11 @@ jobs:
           if [ "v$pubspec" != "$VERSION" ]; then
             echo "version $VERSION does not match pubspec $pubspec" >&2; exit 1
           fi
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: '3.50.4'
           channel: stable
@@ -126,11 +132,25 @@ jobs:
           cp app/build/app/outputs/flutter-apk/app-release.apk \
             "dist/Locket-$VERSION-arm64-v8a.apk"
           ls -la dist
+      # R-097: a published APK must carry the permanent signer
+      # (SHA-256 of the v1.2.2 release certificate), or it will
+      # not install over the owner's existing app.
+      - name: Verify APK signer fingerprint
+        if: inputs.publish
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          certs=$("$apksigner" verify --print-certs \
+            "dist/Locket-$VERSION-arm64-v8a.apk")
+          echo "$certs"
+          echo "$certs" | grep -qi \
+            'SHA-256 digest: 3db1fa256b2c5147cad3078580ccc134812e7f03523a4006ee3b9dc7556963c3'
       # Phase-9 audit: build-only artifacts are not uploaded;
       # the debug-signed APK must never be downloadable from a
       # public repo. Publishing uploads for the release job.
       - if: inputs.publish
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-android
           path: dist/*.apk
@@ -138,8 +158,9 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Validate version input
@@ -156,7 +177,7 @@ jobs:
           if ("v$pubspec" -ne $env:VERSION) {
             throw "version $env:VERSION does not match pubspec $pubspec"
           }
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: '3.50.4'
           channel: stable
@@ -294,7 +315,7 @@ jobs:
           Write-Host "Locket.exe size: $($bytes.Length) bytes"
           Write-Host "Locket.exe SHA256: $hash"
       - if: inputs.publish
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-windows
           path: dist/Locket.exe
@@ -304,10 +325,11 @@ jobs:
     if: inputs.publish
     needs: [android, windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
@@ -324,19 +346,16 @@ jobs:
           fi
           sha256sum dist/*
           cat > notes.md <<EOF
-          ## Locket $VERSION — Sadaf redesign
+          ## Locket $VERSION
 
-          بازطراحی کامل «صدف»: هر پنج بخش با چیدمان و انیمیشن‌های تازه — خانه با هیروی شیشه‌ای و دک توجه، حساب‌ها با کارت‌های کیف‌پولی و فن و مورف، دفترچه سه‌بخشی، گاوصندوق با کدهای یک‌بارمصرف زنده، و ورود با نشان لاکت. اعلان دائمی بی‌صدا در کشوی اعلان‌ها هم در این نسخه هست.
+          - **Android (arm64-v8a):** \`Locket-$VERSION-arm64-v8a.apk\` — installs directly over the previous version (same permanent signing, verified in CI); data stays and the installed name remains **Locket**.
+          - **Windows portable:** \`Locket.exe\` — single file, no installer. It is unsigned, so Windows SmartScreen may warn on first run; that is expected.
 
-          - **Android (arm64-v8a):** \`Locket-$VERSION-arm64-v8a.apk\` — روی نسخه قبلی مستقیم نصب می‌شود، داده‌ها می‌مانند و نام برنامه بعد از نصب **Locket** است.
-          - **Windows portable:** \`Locket.exe\` — تک‌فایل، بدون نصب. چون امضای دیجیتال ندارد، ویندوز هنگام اولین اجرا هشدار نشان می‌دهد؛ این طبیعی است.
-
-          > دو بررسی هنوز روی گوشی مالک مانده: اعلان دائمی فقط در کشو باشد و روانی حرکت‌ها. تا تأیید مالک، این دو مورد تمام‌شده حساب نمی‌شوند.
-
-          Complete Sadaf UI/UX and motion redesign (Phase 2 Stages 1-11): glass hero Home with priority deck, wallet-fan bank cards with morph, three-segment Notebook, live-TOTP Vault, locket-emblem entry, plus the native persistent shade-only notification (R-079). Installs directly over the previous version (same permanent signing); installed name stays **Locket**. \`Locket.exe\` is unsigned, so Windows SmartScreen will warn on first run. Two checks remain on the owner's phone and are not claimed done: the persistent notification staying shade-only (MIUI may still show an icon) and 60 fps smoothness.
+          Changes in this version are recorded in REQUIREMENTS.md / STATUS.md in the repository.
           EOF
           gh release create "$VERSION" \
             --repo "${{ github.repository }}" \
+            --target "$GITHUB_SHA" \
             --title "Locket $VERSION" \
             --notes-file notes.md \
             "dist/Locket-$VERSION-arm64-v8a.apk" \

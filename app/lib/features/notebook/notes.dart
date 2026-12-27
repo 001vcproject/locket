@@ -98,6 +98,12 @@ String normalizeNoteSearch(String input) {
   return s.toLowerCase().trim();
 }
 
+/// R-097 H3 size caps (truncate at the service boundary so
+/// autosave never throws and a note can never outgrow sync).
+String capNoteTitle(String v) => v.length > 500 ? v.substring(0, 500) : v;
+String capNoteBody(String v) => v.length > 100000 ? v.substring(0, 100000) : v;
+String capChecklistItem(String v) => v.length > 1000 ? v.substring(0, 1000) : v;
+
 class NotesService {
   NotesService(this.db, {DateTime Function()? clock, Random? random})
     : _clock = clock ?? (() => DateTime.now().toUtc()),
@@ -192,11 +198,11 @@ class NotesService {
               createdAt: now,
               updatedAt: now,
               kind: Value(kind.name),
-              title: Value(title),
-              body: Value(body),
+              title: Value(capNoteTitle(title)),
+              body: Value(capNoteBody(body)),
             ),
           );
-      for (var i = 0; i < checklistItems.length; i++) {
+      for (var i = 0; i < checklistItems.length && i < 1000; i++) {
         await _insertItem(id, checklistItems[i], i, now);
       }
     });
@@ -216,7 +222,7 @@ class NotesService {
           createdAt: now,
           updatedAt: now,
           noteId: noteId,
-          itemText: Value(text),
+          itemText: Value(capChecklistItem(text)),
           sortOrder: Value(sortOrder),
         ),
       );
@@ -231,8 +237,10 @@ class NotesService {
   Future<void> updateText(String id, {String? title, String? body}) async {
     await (db.update(db.notes)..where((t) => t.id.equals(id))).write(
       NotesCompanion(
-        title: title == null ? const Value.absent() : Value(title),
-        body: body == null ? const Value.absent() : Value(body),
+        title: title == null
+            ? const Value.absent()
+            : Value(capNoteTitle(title)),
+        body: body == null ? const Value.absent() : Value(capNoteBody(body)),
         updatedAt: Value(_clock()),
       ),
     );
@@ -307,7 +315,7 @@ class NotesService {
               createdAt: now,
               updatedAt: now,
               noteId: noteId,
-              itemText: Value(text),
+              itemText: Value(capChecklistItem(text)),
               sortOrder: Value(next),
             ),
           );
@@ -329,7 +337,7 @@ class NotesService {
         db.noteChecklistItems,
       )..where((t) => t.id.equals(itemId))).write(
         NoteChecklistItemsCompanion(
-          itemText: Value(text),
+          itemText: Value(capChecklistItem(text)),
           updatedAt: Value(now),
         ),
       );

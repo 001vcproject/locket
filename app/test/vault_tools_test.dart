@@ -214,7 +214,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('کپی رمز عبور'));
       await tester.pumpAndSettle();
-      await tester.pump();
+      // R-097 M32: list copy fetches the full row first (the
+      // list projection carries no secret), so let the real
+      // database future land before asserting.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
       expect(stored, _fakeSecret);
       expect(find.textContaining('کپی شد'), findsOneWidget);
       expect(find.textContaining(_fakeSecret), findsNothing);

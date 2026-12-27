@@ -54,7 +54,14 @@ class SyncKeyService {
     Random? random,
     DeviceService? devices,
   }) : _random = random ?? Random.secure(),
-       _devicesOverride = devices;
+       _devicesOverride = devices {
+    // R-097 H5: any AuthService.signOut (More included) now
+    // drops every cached data key for this database.
+    final db = _database;
+    if (db != null) {
+      _auth.registerSignOutHook(db, (_) => clearOtherCachedKeys());
+    }
+  }
 
   final AuthService _auth;
 

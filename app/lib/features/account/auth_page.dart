@@ -626,13 +626,24 @@ class _AuthPageState extends State<AuthPage> {
             const SizedBox(height: SadafSpace.s4),
           ],
           ..._signedInSections(),
-        ] else if (!_service.isConfigured && !widget.gateMode)
+        ] else if (!_service.isConfigured && !widget.gateMode) ...[
           const SadafBanner(
             text: 'همگام‌سازی در این نسخه تنظیم نشده است.',
             icon: Icons.cloud_off_outlined,
             tone: SadafTone.warn,
-          )
-        else
+          ),
+          const SizedBox(height: SadafSpace.s5),
+          // R-097 visual audit: the page was a lone banner over
+          // empty space; say what still works.
+          const SadafEmptyState(
+            icon: Icons.cloud_off_outlined,
+            message:
+                'این نسخه بدون حساب و همگام‌سازی کار می‌کند؛ '
+                'همه داده‌ها فقط روی همین دستگاه و رمزنگاری‌شده '
+                'می‌مانند. نسخه‌ای که همگام‌سازی در آن تنظیم شده '
+                'باشد، ورود به حساب را همین‌جا نشان می‌دهد.',
+          ),
+        ] else
           _formCard(),
       ],
     );
@@ -1180,12 +1191,7 @@ class _AuthPageState extends State<AuthPage> {
       semanticLabel: 'تغییر رمز عبور حساب',
       child: StatefulBuilder(
         builder: (sheetContext, setSheetState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            4,
-            20,
-            20,
-          ),
+          padding: EdgeInsets.fromLTRB(20, 4, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

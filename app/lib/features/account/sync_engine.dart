@@ -68,6 +68,7 @@ class SyncStatus {
     this.lastSyncAt,
     this.errorKind,
     this.unreadableCount = 0,
+    this.oversizeCount = 0,
   });
 
   final SyncPhase phase;
@@ -79,12 +80,17 @@ class SyncStatus {
   /// quarantine): one corrupt record must never wedge all sync.
   final int unreadableCount;
 
+  /// R-097 H3: local records too large for the server cap.
+  /// They stay queued and counted here, never silently dropped.
+  final int oversizeCount;
+
   SyncStatus copyWith({
     SyncPhase? phase,
     int? pendingCount,
     DateTime? lastSyncAt,
     SyncErrorKind? errorKind,
     int? unreadableCount,
+    int? oversizeCount,
     bool clearError = false,
   }) => SyncStatus(
     phase: phase ?? this.phase,
@@ -92,6 +98,7 @@ class SyncStatus {
     lastSyncAt: lastSyncAt ?? this.lastSyncAt,
     errorKind: clearError ? null : (errorKind ?? this.errorKind),
     unreadableCount: unreadableCount ?? this.unreadableCount,
+    oversizeCount: oversizeCount ?? this.oversizeCount,
   );
 }
 
@@ -129,12 +136,14 @@ class SyncRunResult {
     this.pushed = 0,
     this.applied = 0,
     this.pending = 0,
+    this.oversize = 0,
   });
 
   final SyncPhase phase;
   final int pushed;
   final int applied;
   final int pending;
+  final int oversize;
 }
 
 class _Change {
@@ -205,13 +214,25 @@ class SyncEngine {
       _devicesOverride ?? DeviceService(auth: _auth, database: _db);
 
   static const _batchSize = 100;
-  static const _defaultPullPageSize = 500;
+  static const _defaultPullPageSize = 200;
+
+  /// R-097 H2: byte budgets, not just row counts. One record may
+  /// carry ~4 MiB of ciphertext, so a 100-row push batch could
+  /// be 400 MB and a 500-row pull page 2 GB. Push flushes at
+  /// ~1.5 MB of ciphertext; pull adapts its page size down when
+  /// a page body exceeds ~2 MB (and back up when small).
+  static const _pushByteBudget = 1536 * 1024;
+  static const _pullByteBudget = 2 * 1024 * 1024;
+  static const _maxCiphertextChars = 4194304;
 
   /// One run at a time across every engine instance (shell
   /// periodic/realtime + account-page manual): concurrent runs
   /// race queue/shadow/watermark writes (phase-8 audit).
   static Future<SyncRunResult>? _inFlight;
+  static Future<SyncRunResult>? _queuedRun;
+  static bool _queuedManual = false;
   int _runUnreadable = 0;
+  int _runOversize = 0;
   bool _started = false;
   int _generation = 0;
 
@@ -222,6 +243,18 @@ class SyncEngine {
   static void stopAll() {
     for (final engine in _live.toList()) {
       engine.stop();
+    }
+  }
+
+  /// R-097 M1/M34: wait for any in-flight/queued run to settle
+  /// (app lock closes the database only after this, bounded by
+  /// the caller's timeout).
+  static Future<void> quiesce() async {
+    for (final run in [_inFlight, _queuedRun]) {
+      if (run == null) continue;
+      try {
+        await run;
+      } catch (_) {}
     }
   }
 
@@ -248,6 +281,15 @@ class SyncEngine {
     'text_scale_percent',
     'reduce_motion',
     'offline_simulation',
+    // R-097 M5: appearance/privacy/notification/clipboard
+    // posture is per-device too (hide-amounts on the phone must
+    // not hide Windows, silent notifications describe this
+    // device's shade, clipboard clear is a local security
+    // choice). Category/transfer preferences still sync.
+    'hide_amounts',
+    'reduce_transparency',
+    'silent_notifications',
+    'clipboard_clear',
   };
 
   static bool _isLocalOnlySetting(
@@ -406,13 +448,22 @@ class SyncEngine {
     if (inFlight != null) {
       // Serialize instead of dropping the wakeup: after the
       // current run, run once more so manual/realtime changes
-      // are not lost (phase-8 audit).
-      try {
-        await inFlight;
-      } catch (_) {}
-      return syncNow(manual: manual);
+      // are not lost (phase-8 audit). R-097 M1: coalesce every
+      // waiter into that ONE follow-up run -- N realtime nudges
+      // used to queue N full runs back to back.
+      _queuedManual = _queuedManual || manual;
+      return _queuedRun ??= () async {
+        try {
+          await inFlight;
+        } catch (_) {}
+        _queuedRun = null;
+        final queuedManual = _queuedManual;
+        _queuedManual = false;
+        return syncNow(manual: queuedManual);
+      }();
     }
     _runUnreadable = 0;
+    _runOversize = 0;
     final future = _run(manual: manual);
     _inFlight = future;
     try {
@@ -492,7 +543,7 @@ class SyncEngine {
     final generation = _generation;
     try {
       _repairQueued = false;
-      var applied = await _pull(session, dataKey);
+      var applied = await _pull(session, dataKey, generation);
       if (generation != _generation) {
         // App locked mid-run: stop before pushing anything else.
         return _finish(SyncPhase.idle, changes.length);
@@ -504,7 +555,7 @@ class SyncEngine {
       final fresh = (applied > 0 || _repairQueued)
           ? await _scanAndQueue(force: true)
           : changes;
-      final pushed = await _push(session, dataKey, fresh);
+      final pushed = await _push(session, dataKey, fresh, generation);
       if (pushed > 0) {
         // The cached queue no longer describes pending work;
         // the next run rescans once and then goes idle (L-23).
@@ -513,7 +564,7 @@ class SyncEngine {
       if (pushed > 0) _lastPushAt = _clock();
       if (pushed > 0 && generation == _generation) {
         // Catch anything another device pushed while we did.
-        final more = await _pull(session, dataKey);
+        final more = await _pull(session, dataKey, generation);
         if (more > 0) _dirty = true;
         applied += more;
       }
@@ -529,6 +580,7 @@ class SyncEngine {
         pendingCount: pending,
         lastSyncAt: _clock(),
         clearError: true,
+        oversizeCount: _runOversize,
       );
       if (applied > 0) {
         syncAppliedRevision.value++;
@@ -540,6 +592,7 @@ class SyncEngine {
         pushed: pushed,
         applied: applied,
         pending: pending,
+        oversize: _runOversize,
       );
     } on AuthException catch (e) {
       if (e.failure == AuthFailure.deviceRevoked) {
@@ -603,6 +656,7 @@ class SyncEngine {
     DateTime? lastSyncAt,
     SyncErrorKind? errorKind,
     int? unreadableCount,
+    int? oversizeCount,
     bool clearError = false,
   }) {
     syncStatus.value = syncStatus.value.copyWith(
@@ -611,6 +665,7 @@ class SyncEngine {
       lastSyncAt: lastSyncAt,
       errorKind: errorKind,
       unreadableCount: unreadableCount,
+      oversizeCount: oversizeCount,
       clearError: clearError,
     );
   }
@@ -676,6 +731,13 @@ class SyncEngine {
   Future<bool> _accountSwitchBlocked(String userId) async {
     final owner = await _getMeta('sync.ownerUserId');
     if (owner == null || owner == userId) return false;
+    // R-097 M3: held pending SMS is the previous account's data
+    // too. It used to slip past this check (content tables only)
+    // and, once approved, sync into the new account.
+    final pendingSms = await _db
+        .customSelect('SELECT 1 FROM sms_inbox_items LIMIT 1;')
+        .get();
+    if (pendingSms.isNotEmpty) return true;
     for (final table in _contentTables) {
       final rows = await _db
           .customSelect('SELECT 1 FROM "$table" LIMIT 1;')
@@ -974,65 +1036,38 @@ class SyncEngine {
     AuthSession session,
     SyncDataKey dataKey,
     List<_Change> changes,
+    int generation,
   ) async {
     var pushed = 0;
-    for (var i = 0; i < changes.length; i += _batchSize) {
-      final batch = changes.skip(i).take(_batchSize).toList();
-      final body = <Map<String, Object?>>[];
-      final sent = <_Change>[];
-      // Step 8.6: clamp outgoing stamps/version to what the
-      // server accepts, so a fast device clock or a restored
-      // future-dated row cannot wedge the whole batch; skip a
-      // single oversize record instead of failing every push.
-      final stampCap = _clock().add(const Duration(hours: 1));
-      for (final change in batch) {
-        final sid = serverId(session.userId, change.collection, change.id);
-        final version = change.version > 1000000000
-            ? 1000000000
-            : change.version;
-        final stamp = change.updatedAt.isAfter(stampCap)
-            ? stampCap
-            : change.updatedAt;
-        final ciphertext = await dataKey.encryptRecord(
-          userId: session.userId,
-          collection: change.collection,
-          id: sid,
-          version: version,
-          plaintext: change.payload,
-        );
-        if (ciphertext.length > 4194304) {
-          _setStatus(unreadableCount: syncStatus.value.unreadableCount + 1);
-          continue;
-        }
-        sent.add(change);
-        body.add({
-          'user_id': session.userId,
-          'collection': change.collection,
-          'id': sid,
-          'ciphertext': ciphertext,
-          'client_updated_at': stamp.toUtc().toIso8601String(),
-          'deleted_at': change.deleted ? stamp.toUtc().toIso8601String() : null,
-          'version': version,
-        });
-      }
-      if (body.isEmpty) continue;
+    var body = <Map<String, Object?>>[];
+    var sent = <_Change>[];
+    var bodyBytes = 0;
+    final stampCap = _clock().add(const Duration(hours: 1));
+
+    Future<void> flush() async {
+      if (body.isEmpty) return;
+      final batchBody = body;
+      final batchSent = sent;
+      body = <Map<String, Object?>>[];
+      sent = <_Change>[];
+      bodyBytes = 0;
       final response = await _auth.rest(
         'POST',
         '/rest/v1/sync_records?on_conflict=user_id,collection,id',
         session,
-        body: body,
+        body: batchBody,
         extraHeaders: const {
           'Prefer': 'resolution=merge-duplicates,return=minimal',
         },
       );
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        await _noteQueueFailure(sent);
+        await _noteQueueFailure(batchSent);
         throw AuthException(
           await _failureForStatus(session, response.statusCode),
         );
       }
       await _db.transaction(() async {
-        for (final change in sent) {
+        for (final change in batchSent) {
           await _writeShadow(
             change.collection,
             change.id,
@@ -1049,8 +1084,72 @@ class SyncEngine {
               .go();
         }
       });
-      pushed += sent.length;
+      pushed += batchSent.length;
     }
+
+    for (final change in changes) {
+      // R-097 M1: app lock (stop) halts the push between
+      // records/batches instead of uploading the whole queue
+      // after the PIN page is already showing.
+      if (generation != _generation) break;
+      // R-097 H3: explicit oversize handling. Estimate from the
+      // plaintext first so a huge record is not re-encrypted on
+      // every run; it stays queued, is counted in the status,
+      // and its queue row says why. It never blocks the rest.
+      final plainBytes = utf8.encode(jsonEncode(change.payload)).length;
+      if (plainBytes > _maxCiphertextChars * 3 ~/ 4) {
+        _runOversize++;
+        await _db.customStatement(
+          'UPDATE sync_outbox SET last_error = ? '
+          'WHERE entity_type = ? AND entity_id = ?;',
+          ['oversize_too_large', change.collection, change.id],
+        );
+        continue;
+      }
+      final sid = serverId(session.userId, change.collection, change.id);
+      final version = change.version > 1000000000 ? 1000000000 : change.version;
+      final stamp = change.updatedAt.isAfter(stampCap)
+          ? stampCap
+          : change.updatedAt;
+      final ciphertext = await dataKey.encryptRecord(
+        userId: session.userId,
+        collection: change.collection,
+        id: sid,
+        version: version,
+        plaintext: change.payload,
+      );
+      if (ciphertext.length > _maxCiphertextChars) {
+        _runOversize++;
+        await _db.customStatement(
+          'UPDATE sync_outbox SET last_error = ? '
+          'WHERE entity_type = ? AND entity_id = ?;',
+          ['oversize_too_large', change.collection, change.id],
+        );
+        continue;
+      }
+      // R-097 H2: flush on byte budget (or row cap), whichever
+      // comes first. A single record larger than the budget
+      // still goes alone.
+      if (sent.isNotEmpty &&
+          (sent.length >= _batchSize ||
+              bodyBytes + ciphertext.length > _pushByteBudget)) {
+        await flush();
+        if (generation != _generation) break;
+      }
+      sent.add(change);
+      bodyBytes += ciphertext.length;
+      body.add({
+        'user_id': session.userId,
+        'collection': change.collection,
+        'id': sid,
+        'ciphertext': ciphertext,
+        'client_updated_at': stamp.toUtc().toIso8601String(),
+        'deleted_at': change.deleted ? stamp.toUtc().toIso8601String() : null,
+        'version': version,
+      });
+    }
+    if (generation == _generation) await flush();
+    if (_runOversize > 0) _setStatus(oversizeCount: _runOversize);
     return pushed;
   }
 
@@ -1078,10 +1177,18 @@ class SyncEngine {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is List) {
+        // R-097 M2: cap and sanitize on load too, not only on
+        // save -- a crafted meta value must not make every pull
+        // fire thousands of retry GETs.
+        final seen = <String>{};
         return [
           for (final id in decoded)
-            if (id is String) id,
-        ];
+            if (id is String &&
+                id.length <= 64 &&
+                RegExp(r'^[A-Za-z0-9-]+$').hasMatch(id) &&
+                seen.add(id))
+              id,
+        ].take(200).toList();
       }
     } on FormatException {
       // Corrupt meta: start clean rather than wedge pull.
@@ -1096,7 +1203,11 @@ class SyncEngine {
     await _setMeta('sync.quarantine.$userId', jsonEncode(kept));
   }
 
-  Future<int> _pull(AuthSession session, SyncDataKey dataKey) async {
+  Future<int> _pull(
+    AuthSession session,
+    SyncDataKey dataKey,
+    int generation,
+  ) async {
     final watermarkKey = 'sync.watermark.${session.userId}';
     var watermark = await _getMeta(watermarkKey);
     var applied = 0;
@@ -1117,7 +1228,14 @@ class SyncEngine {
     // that is still unreadable stays for the next pull; a
     // transient failure aborts the pull for backoff, exactly
     // like a transient failure in the main loop below.
-    for (final id in List.of(quarantine)) {
+    // R-097 M2: at most 20 quarantine retries per pull, rotating
+    // failures to the back so one poison record cannot starve
+    // the rest or turn every pull into 200 sequential GETs.
+    for (final id in quarantine.take(20).toList()) {
+      if (generation != _generation) {
+        await persistProgress();
+        return applied;
+      }
       final response = await _auth.rest(
         'GET',
         '/rest/v1/sync_records?select=collection,id,ciphertext,'
@@ -1144,10 +1262,19 @@ class SyncEngine {
         quarantineDirty = true;
       } on SyncCryptoException {
         unreadable++;
+        quarantine.remove(id);
+        quarantine.add(id);
+        quarantineDirty = true;
       } on FormatException {
         unreadable++;
+        quarantine.remove(id);
+        quarantine.add(id);
+        quarantineDirty = true;
       } on _UnsupportedRecord {
         unreadable++;
+        quarantine.remove(id);
+        quarantine.add(id);
+        quarantineDirty = true;
       }
     }
 
@@ -1178,7 +1305,14 @@ class SyncEngine {
     // by id.
     String? cursorStamp;
     String? cursorId;
+    var pageSize = pullPageSize;
     while (true) {
+      if (generation != _generation) {
+        await persistProgress();
+        _runUnreadable += unreadable;
+        _setStatus(unreadableCount: _runUnreadable);
+        return applied;
+      }
       final String filter;
       if (cursorStamp != null && cursorId != null) {
         final or =
@@ -1190,12 +1324,13 @@ class SyncEngine {
       } else {
         filter = '';
       }
+      final requestedSize = pageSize;
       final response = await _auth.rest(
         'GET',
         '/rest/v1/sync_records?select=collection,id,ciphertext,'
             'client_updated_at,deleted_at,version,server_updated_at'
             '&order=server_updated_at.asc,id.asc'
-            '&limit=$pullPageSize$filter',
+            '&limit=$requestedSize$filter',
         session,
       );
       if (response.statusCode != 200) {
@@ -1203,6 +1338,12 @@ class SyncEngine {
         throw AuthException(
           await _failureForStatus(session, response.statusCode),
         );
+      }
+      // R-097 H2: adapt the next page to the byte budget.
+      if (response.body.length > _pullByteBudget && pageSize > 10) {
+        pageSize = pageSize ~/ 2 < 10 ? 10 : pageSize ~/ 2;
+      } else if (response.body.length < 256 * 1024 && pageSize < pullPageSize) {
+        pageSize = pageSize * 2 > pullPageSize ? pullPageSize : pageSize * 2;
       }
       final decoded = jsonDecode(response.body);
       if (decoded is! List || decoded.isEmpty) break;
@@ -1265,7 +1406,11 @@ class SyncEngine {
           watermark = stamp;
         }
       }
-      if (decoded.length < pullPageSize) break;
+      // A full page at the size just requested means more may
+      // follow; pageSize may have shrunk for the NEXT request,
+      // so compare against the rows actually returned vs the
+      // cursor advance below, not the new size.
+      if (decoded.length < requestedSize) break;
       final last = decoded.last;
       final lastStamp = last is Map ? last['server_updated_at'] : null;
       final lastId = last is Map ? last['id'] : null;
@@ -1295,15 +1440,26 @@ class SyncEngine {
     final ciphertext = record['ciphertext'];
     final version = record['version'];
     final stampText = record['client_updated_at'];
+    if (collection is String && !syncCollections.contains(collection)) {
+      // A collection from a newer app: ignore (forward compat),
+      // never quarantine-loop on it.
+      return false;
+    }
     if (collection is! String ||
         id is! String ||
         ciphertext is! String ||
         version is! int ||
-        stampText is! String ||
-        !syncCollections.contains(collection)) {
-      return false;
+        stampText is! String) {
+      // R-097 H4: malformed records quarantine (bounded retry)
+      // instead of being silently forgotten past the watermark.
+      throw const FormatException('remote record shape');
     }
-    if (version < 1 || version > 1000000000) return false;
+    if (ciphertext.length > _maxCiphertextChars) {
+      throw const FormatException('remote record oversize');
+    }
+    if (version < 1 || version > 1000000000) {
+      throw const FormatException('remote record version');
+    }
     final payload = await dataKey.decryptRecord(
       userId: session.userId,
       collection: collection,
@@ -1328,7 +1484,9 @@ class SyncEngine {
     var remoteStamp = rowMap is Map
         ? _rowStamp(rowMap.cast<String, Object?>())
         : DateTime.tryParse(stampText)?.toUtc();
-    if (remoteStamp == null) return false;
+    if (remoteStamp == null) {
+      throw const FormatException('remote record stamp');
+    }
     final serverStamp = DateTime.tryParse('${record['server_updated_at']}')
         ?.toUtc();
     final cap = (serverStamp ?? _clock()).add(const Duration(days: 1));
@@ -1344,9 +1502,11 @@ class SyncEngine {
     // rows are keyed by derived uuid, see serverId).
     final localId = rowMap is Map ? rowMap['id'] : payload['id'];
     if (localId is! String || localId.isEmpty || localId.length > 512) {
-      return false;
+      throw const FormatException('remote record id');
     }
-    if (serverId(session.userId, collection, localId) != id) return false;
+    if (serverId(session.userId, collection, localId) != id) {
+      throw const FormatException('remote record id mismatch');
+    }
     // L-20: device-local settings never apply from another
     // device. Rows an older build already uploaded stay on the
     // server untouched; they are simply ignored here.
@@ -1436,9 +1596,23 @@ class SyncEngine {
       if (currentHash != localHash) return;
       appliedNow = true;
       if (payload['tombstone'] == true || rowMap is! Map) {
-        await _db.customStatement('DELETE FROM "$collection" WHERE id = ?;', [
-          localId,
-        ]);
+        // R-097 M23: senders/accounts soft-delete so the owner's
+        // approval decision and card settings survive a remote
+        // tombstone (a hard delete resurrected the sender as
+        // pending on the next SMS and lost card settings).
+        if ((collection == 'sms_senders' || collection == 'bank_accounts') &&
+            current != null) {
+          final stampSeconds = stamp.millisecondsSinceEpoch ~/ 1000;
+          await _db.customStatement(
+            'UPDATE "$collection" SET deleted_at = ?, '
+            'updated_at = ? WHERE id = ?;',
+            [stampSeconds, stampSeconds, localId],
+          );
+        } else {
+          await _db.customStatement('DELETE FROM "$collection" WHERE id = ?;', [
+            localId,
+          ]);
+        }
       } else {
         // Store the clamped stamp, not a future-dated one, or
         // this device would keep losing to it locally (8.6).
@@ -1534,8 +1708,21 @@ class SyncEngine {
         _ => value is String || value is int,
       };
       if (!ok) throw const FormatException('remote row type');
-      if (value is String && value.length > 1000000) {
+      if (value is String && value.length > 200000) {
         throw const FormatException('remote row size');
+      }
+      if (value is int && value.abs() > 9000000000000000) {
+        throw const FormatException('remote row number range');
+      }
+      if (value is Map && (value[r'$blob'] as String).length > 200000) {
+        throw const FormatException('remote row blob size');
+      }
+      // R-097 H4: enum columns must carry known values; an
+      // unknown status/kind/direction from a crafted record
+      // used to land in SQLite and break typed reads later.
+      final allowed = _remoteEnumValues[collection]?[col];
+      if (allowed != null && value is String && !allowed.contains(value)) {
+        throw const FormatException('remote row enum');
       }
     }
     final assignments = columns
@@ -1547,10 +1734,76 @@ class SyncEngine {
         '(${columns.map((c) => '"$c"').join(', ')}) '
         'VALUES (${List.filled(columns.length, '?').join(', ')}) '
         'ON CONFLICT(id) DO UPDATE SET $assignments;';
-    await _db.customStatement(sql, [
-      for (final col in columns) _decodeCell(row[col]),
-    ]);
+    try {
+      await _db.customStatement(sql, [
+        for (final col in columns) _decodeCell(row[col]),
+      ]);
+    } catch (e) {
+      // R-097 H4: a unique-key conflict (setting_key, sender_id,
+      // fingerprint, ...) is a crafted/corrupt record, not a
+      // transient failure: quarantine it instead of wedging
+      // every pull behind it forever. Legitimate rows use
+      // deterministic ids, so their unique keys never collide
+      // under a different id.
+      if ('$e'.contains('UNIQUE constraint')) {
+        throw const FormatException('remote row unique conflict');
+      }
+      rethrow;
+    }
   }
+
+  /// Known enum values per collection/column (R-097 H4).
+  static const _remoteEnumValues = <String, Map<String, Set<String>>>{
+    'sms_senders': {
+      'status': {'pending', 'approved', 'rejected'},
+    },
+    'bank_transactions': {
+      'direction': {'credit', 'debit'},
+      'source': {'sms', 'manual', 'adjustment', 'import'},
+      'status': {'recorded', 'pending', 'ignored', 'rejected'},
+    },
+    'tx_categories': {
+      'kind': {'income', 'expense', 'neutral'},
+    },
+    'balance_discrepancies': {
+      'status': {'open', 'reviewed', 'rejected', 'adjusted', 'resolved'},
+      'kind': {'gap', 'duplicate'},
+    },
+    'notes': {
+      'kind': {'text', 'checklist'},
+    },
+    'reminders': {
+      'kind': {
+        'birthday',
+        'appointment',
+        'anniversary',
+        'memorial',
+        'bill',
+        'rent',
+        'expiry',
+        'subscription',
+        'medication',
+        'carService',
+        'travel',
+        'followUp',
+        'custom',
+      },
+      'repeat': {'none', 'daily', 'weekly', 'monthly', 'yearly'},
+      'status': {'active', 'done'},
+    },
+    'obligations': {
+      'kind': {'debt', 'installment', 'check'},
+      'direction': {'owe', 'owed'},
+      'manual_status': {'bounced', 'returned'},
+    },
+    'obligation_payments': {
+      'settle_kind': {'cash', 'bank'},
+    },
+    'vault_items': {
+      'kind': {'password', 'token', 'totp'},
+      'totp_algorithm': {'sha1', 'sha256', 'sha512'},
+    },
+  };
 
   Future<void> _writeShadow(
     String collection,

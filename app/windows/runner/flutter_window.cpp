@@ -101,6 +101,8 @@ bool FlutterWindow::OnCreate() {
                  result) {
         const UINT exclude_format = ::RegisterClipboardFormatW(
             L"ExcludeClipboardContentFromMonitorProcessing");
+        const UINT marker_format = ::RegisterClipboardFormatW(
+            L"ir.locket.locket.sensitive.v1");
         if (call.method_name() == "copySensitive") {
           const std::string* utf8 =
               std::get_if<std::string>(call.arguments());
@@ -139,6 +141,7 @@ bool FlutterWindow::OnCreate() {
               L"ExcludeClipboardContentFromMonitorProcessing",
               L"CanIncludeInClipboardHistory",
               L"CanUploadToCloudClipboard",
+              L"ir.locket.locket.sensitive.v1",
           };
           for (const wchar_t* name : flags) {
             const UINT format = ::RegisterClipboardFormatW(name);
@@ -159,17 +162,24 @@ bool FlutterWindow::OnCreate() {
             }
           }
           ::CloseClipboard();
+          clipboard_sequence_ = ::GetClipboardSequenceNumber();
           result->Success();
         } else if (call.method_name() == "clearSensitive") {
           bool cleared = false;
-          if (::OpenClipboard(GetHandle())) {
-            if (exclude_format != 0 &&
+          // R-097 M29: unique marker + unchanged sequence.
+          if (clipboard_sequence_ != 0 &&
+              ::GetClipboardSequenceNumber() == clipboard_sequence_ &&
+              ::OpenClipboard(GetHandle())) {
+            if (marker_format != 0 &&
+                ::IsClipboardFormatAvailable(marker_format) &&
+                exclude_format != 0 &&
                 ::IsClipboardFormatAvailable(exclude_format)) {
               ::EmptyClipboard();
               cleared = true;
             }
             ::CloseClipboard();
           }
+          clipboard_sequence_ = 0;
           result->Success(flutter::EncodableValue(cleared));
         } else {
           result->NotImplemented();

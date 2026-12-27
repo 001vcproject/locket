@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
@@ -174,8 +175,21 @@ Future<AuthHttpResponse> ioAuthTransport(
   // Step 10.2: one shared client so per-minute sync requests
   // reuse the TLS connection instead of handshaking each time.
   final client = _sharedClient;
+  // R-097 M8: one overall deadline for connect + send + body,
+  // so a slow-drip server cannot hold a sync run (and the app
+  // lock quiesce) forever. Per-phase timeouts alone left the
+  // body read unbounded.
+  final deadline = Stopwatch()..start();
+  Duration remaining() {
+    final left = const Duration(seconds: 60) - deadline.elapsed;
+    if (left <= Duration.zero) throw TimeoutException('http deadline');
+    return left;
+  }
+
   try {
-    final request = await client.openUrl(method, uri);
+    final request = await client
+        .openUrl(method, uri)
+        .timeout(const Duration(seconds: 15));
     headers.forEach(request.headers.set);
     // L-03: request.write() encodes with latin1 when the
     // content type carries no charset -- a Persian password
@@ -183,19 +197,25 @@ Future<AuthHttpResponse> ioAuthTransport(
     // and a latin1-range password reached the server corrupted.
     // Always send explicit UTF-8 bytes.
     if (body != null) request.add(utf8.encode(body));
-    final response = await request.close().timeout(const Duration(seconds: 30));
+    final response = await request.close().timeout(remaining());
     // Step 8.6: cap the response body so a hostile/broken server
-    // cannot OOM the app with an unbounded payload. The largest
-    // legitimate body is a 500-record pull page of ciphertext.
-    const maxBodyBytes = 64 * 1024 * 1024;
-    final chunks = <int>[];
-    await for (final chunk in response) {
-      chunks.addAll(chunk);
-      if (chunks.length > maxBodyBytes) {
+    // cannot OOM the app with an unbounded payload. R-097 H2:
+    // pull pages are byte-budgeted client-side, so the largest
+    // legitimate body is one oversize record (~4 MiB ciphertext)
+    // or one budgeted page; 32 MiB is generous headroom.
+    const maxBodyBytes = 32 * 1024 * 1024;
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(const Duration(seconds: 20))) {
+      remaining();
+      builder.add(chunk);
+      if (builder.length > maxBodyBytes) {
         throw const HttpException('response too large');
       }
     }
-    return AuthHttpResponse(response.statusCode, utf8.decode(chunks));
+    return AuthHttpResponse(
+      response.statusCode,
+      utf8.decode(builder.takeBytes()),
+    );
   } catch (_) {
     // A poisoned pooled connection must not fail every later
     // request: drop the client so the next call reconnects.
@@ -242,6 +262,47 @@ class AuthService {
   static Future<AuthSession?>? _refreshInFlight;
   static String? _refreshTokenInFlight;
   static int _generation = 0;
+
+  /// R-097 H5: centralized sign-out cleanup. Every sign-out path
+  /// (More, account page, devices, revocation) goes through
+  /// [signOut]/[signOutEverywhere], so cleanup registered here
+  /// (the cached sync data key, via SyncKeyService) can no longer
+  /// be forgotten by one screen. Keyed by owner object (the
+  /// database) so re-registering replaces, never accumulates.
+  // Keyed by secure store: several AuthService instances share
+  // one store in the app (shell/account/devices/More), so hooks
+  // must run across instances -- but never for a different
+  // store/account (two devices in one process, tests).
+  static final Expando<Map<Object, Future<void> Function(String? userId)>>
+  _signOutHooksByStore = Expando();
+
+  Map<Object, Future<void> Function(String? userId)> get _signOutHooks =>
+      _signOutHooksByStore[_store] ??= {};
+
+  void registerSignOutHook(
+    Object key,
+    Future<void> Function(String? userId) hook,
+  ) {
+    _signOutHooks[key] = hook;
+    while (_signOutHooks.length > 4) {
+      _signOutHooks.remove(_signOutHooks.keys.first);
+    }
+  }
+
+  @visibleForTesting
+  void clearSignOutHooksForTest() => _signOutHooks.clear();
+
+  Future<void> _runSignOutHooks(String? userId) async {
+    for (final hook in List.of(_signOutHooks.values)) {
+      try {
+        await hook(userId);
+      } catch (_) {
+        // Cleanup is best-effort per hook; sign-out itself must
+        // still complete (a closed database must not trap the
+        // owner in a signed-in session).
+      }
+    }
+  }
 
   final AuthConfig _config;
   final SecureKeyValueStore _store;
@@ -495,10 +556,19 @@ class AuthService {
     _generation++;
     final raw = await _store.read(_sessionKey);
     await _store.delete(_sessionKey);
-    if (raw == null || !_config.isConfigured) return;
+    AuthSession? session;
+    if (raw != null) {
+      try {
+        session = AuthSession.fromJson(jsonDecode(raw));
+      } on FormatException {
+        session = null;
+      }
+    }
+    // R-097 H5: cached-key cleanup runs on every path, even
+    // offline / unconfigured / corrupt-session.
+    await _runSignOutHooks(session?.userId);
+    if (session == null || !_config.isConfigured) return;
     try {
-      final session = AuthSession.fromJson(jsonDecode(raw));
-      if (session == null) return;
       await _call(
         'POST',
         '/auth/v1/logout?scope=local',
@@ -535,6 +605,7 @@ class AuthService {
     }
     _generation++;
     await _store.delete(_sessionKey);
+    await _runSignOutHooks(session.userId);
   }
 
   /// Change the account password (step 8.3 re-wraps the sync data
@@ -707,7 +778,10 @@ class AuthService {
         'Authorization': 'Bearer ${bearer ?? _config.publishableKey}',
         'Content-Type': 'application/json; charset=utf-8',
         ...extraHeaders,
-      }, body == null ? null : jsonEncode(body));
+      }, body == null ? null : jsonEncode(body)).timeout(
+        // R-097 M8: hard ceiling even for injected transports.
+        const Duration(seconds: 90),
+      );
     } on AuthException {
       rethrow;
     } on SocketException {

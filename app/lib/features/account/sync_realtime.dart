@@ -49,6 +49,8 @@ class SyncRealtime {
   Timer? _reconnect;
   Timer? _tokenRefresh;
   DateTime? _lastNudge;
+  DateTime? _lastMessageAt;
+  bool _joined = false;
   bool _stopped = false;
   int _ref = 0;
   int _failures = 0;
@@ -120,8 +122,21 @@ class SyncRealtime {
         },
         'ref': '${++_ref}',
       });
+      _joined = false;
+      _lastMessageAt = DateTime.now();
       _heartbeat?.cancel();
       _heartbeat = Timer.periodic(const Duration(seconds: 25), (_) {
+        // R-097 M9: liveness. A half-open socket (NAT timeout,
+        // server drop without FIN) used to look connected
+        // forever: heartbeats went nowhere and no reconnect
+        // ever fired. No inbound frame for 75s (3 heartbeats)
+        // or no join ack within the first window = reconnect.
+        final last = _lastMessageAt;
+        if (last != null &&
+            DateTime.now().difference(last) > const Duration(seconds: 75)) {
+          _scheduleReconnect();
+          return;
+        }
         _send({
           'topic': 'phoenix',
           'event': 'heartbeat',
@@ -154,6 +169,7 @@ class SyncRealtime {
   }
 
   void _onMessage(dynamic message) {
+    _lastMessageAt = DateTime.now();
     if (message is! String || message.length > 1048576) return;
     Object? decoded;
     try {
@@ -169,6 +185,16 @@ class SyncRealtime {
     }
     if (event == 'phx_reply' || event == 'postgres_changes') {
       _failures = 0;
+      _joined = true;
+    }
+    // Join rejected (bad token/filter): reconnect with backoff
+    // instead of sitting on a dead channel.
+    if (event == 'phx_reply') {
+      final payload = decoded['payload'];
+      if (payload is Map && payload['status'] == 'error') {
+        _scheduleReconnect();
+        return;
+      }
     }
     if (event == 'postgres_changes' && decoded['topic'] == _topic) {
       // Throttle: a frame flood must not starve the debounced
@@ -184,12 +210,20 @@ class SyncRealtime {
   }
 
   void _send(Map<String, Object?> frame) {
+    final socket = _socket;
+    if (socket == null) {
+      if (!_stopped) _scheduleReconnect();
+      return;
+    }
     try {
-      _socket?.add(jsonEncode(frame));
+      socket.add(jsonEncode(frame));
     } catch (_) {
       _scheduleReconnect();
     }
   }
+
+  /// Test hook for the liveness state (R-097 M9).
+  bool get debugJoined => _joined;
 
   void _scheduleReconnect() {
     if (_stopped) return;

@@ -63,7 +63,27 @@ class PlatformBackupFileGateway implements BackupFileGateway {
       allowedExtensions: [BackupService.fileExtension],
     );
     if (file == null) return null;
-    return file.readAsBytes();
+    // R-097 M15: reject by declared size before reading, and
+    // stream with a hard cap when the picker does not know the
+    // size, so a huge file never lands in memory whole.
+    final known = file.lengthSync();
+    if (known != null && known > BackupService.maxFileBytes) {
+      throw const BackupException(
+        BackupErrorKind.corrupted,
+        'Backup file is too large.',
+      );
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in file.readAsByteStream()) {
+      builder.add(chunk);
+      if (builder.length > BackupService.maxFileBytes) {
+        throw const BackupException(
+          BackupErrorKind.corrupted,
+          'Backup file is too large.',
+        );
+      }
+    }
+    return builder.takeBytes();
   }
 }
 
@@ -191,7 +211,13 @@ class _BackupPageState extends State<BackupPage> {
       _show('دیتابیس هنوز باز نشده است');
       return;
     }
-    final bytes = await _gateway.pickBackup();
+    final Uint8List? bytes;
+    try {
+      bytes = await _gateway.pickBackup();
+    } on BackupException catch (e) {
+      _show(_errorText(e));
+      return;
+    }
     if (bytes == null || !mounted) return;
     final passphrase = await showSadafSheet<String>(
       context,
@@ -288,12 +314,7 @@ class _PassphraseSheetState extends State<_PassphraseSheet> {
     final strength = backupPassphraseStrength(_first.text);
     final strengthLabels = ['خیلی ضعیف', 'ضعیف', 'متوسط', 'قوی'];
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        4,
-        16,
-        20,
-      ),
+      padding: EdgeInsets.fromLTRB(16, 4, 16, 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

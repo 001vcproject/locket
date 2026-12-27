@@ -35,6 +35,9 @@ import javax.crypto.spec.GCMParameterSpec
  * restart or app update.
  */
 object ReminderStore {
+    // R-097 M28: serialize store access (key generation race,
+    // sync/take/schedule interleaving) like SmsInboxStore.
+    private val lock = Any()
     private const val KEY_ALIAS = "locket_reminders"
     private const val PREFS = "locket_reminders"
     private const val PREF_ITEMS = "items"
@@ -50,7 +53,9 @@ object ReminderStore {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun key(): SecretKey {
+    private fun key(): SecretKey = synchronized(lock) { keyLocked() }
+
+    private fun keyLocked(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
             return it.secretKey
@@ -97,20 +102,26 @@ object ReminderStore {
         val items = mutableListOf<Item>()
         try {
             val array = JSONArray(raw)
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                items.add(
-                    Item(
-                        id = obj.getString("id"),
-                        fireAtMs = obj.getLong("fireAtMs"),
-                        title = decrypt(obj.getString("title")),
-                        body = decrypt(obj.getString("body")),
-                    ),
-                )
+            // R-097 M28: one corrupt item drops only itself,
+            // not the whole schedule.
+            for (i in 0 until minOf(array.length(), 500)) {
+                try {
+                    val obj = array.getJSONObject(i)
+                    items.add(
+                        Item(
+                            id = obj.getString("id").take(256),
+                            fireAtMs = obj.getLong("fireAtMs"),
+                            title = decrypt(obj.getString("title"))
+                                .take(500),
+                            body = decrypt(obj.getString("body"))
+                                .take(2000),
+                        ),
+                    )
+                } catch (_: Exception) {
+                    continue
+                }
             }
         } catch (_: Exception) {
-            // Corrupt/foreign store: drop it; Dart re-mirrors the
-            // schedule on next unlock.
             return mutableListOf()
         }
         return items
@@ -127,7 +138,10 @@ object ReminderStore {
                     .put("body", encrypt(item.body)),
             )
         }
-        prefs(context).edit().putString(PREF_ITEMS, array.toString()).apply()
+        // commit(): apply() could lose the schedule if the
+        // process dies right after sync (R-097 M28).
+        prefs(context).edit().putString(PREF_ITEMS, array.toString())
+            .commit()
     }
 
     private fun pendingIntent(context: Context, id: String): PendingIntent {
@@ -144,7 +158,10 @@ object ReminderStore {
     }
 
     /** Replaces the whole schedule with the Dart-mirrored list. */
-    fun sync(context: Context, items: List<Item>) {
+    fun sync(context: Context, items: List<Item>) =
+        synchronized(lock) { syncLocked(context, items.take(500)) }
+
+    private fun syncLocked(context: Context, items: List<Item>) {
         val alarmManager =
             context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         for (old in load(context)) {
@@ -165,7 +182,10 @@ object ReminderStore {
      * older ones are dropped as stale. Delivered items are
      * removed first, so a second schedule() cannot re-notify.
      */
-    fun schedule(context: Context) {
+    fun schedule(context: Context) =
+        synchronized(lock) { scheduleLocked(context) }
+
+    private fun scheduleLocked(context: Context) {
         val alarmManager =
             context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val exact = Build.VERSION.SDK_INT < 31 ||
@@ -203,7 +223,10 @@ object ReminderStore {
     }
 
     /** Removes and returns one item (when its alarm fires). */
-    fun take(context: Context, id: String): Item? {
+    fun take(context: Context, id: String): Item? =
+        synchronized(lock) { takeLocked(context, id) }
+
+    private fun takeLocked(context: Context, id: String): Item? {
         val items = load(context)
         val item = items.firstOrNull { it.id == id } ?: return null
         save(context, items.filter { it.id != id })

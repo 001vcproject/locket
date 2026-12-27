@@ -118,7 +118,7 @@ void main() {
     await tester.pumpWidget(wrap(const SettingsGroupPage(groupId: 'about')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('نسخه'));
-    expect(find.textContaining('۱٫۲٫۲'), findsOneWidget);
+    expect(find.textContaining('۱٫۲٫۳'), findsOneWidget);
     for (var i = 0; i < 7; i++) {
       await tester.tap(find.text('نسخه'));
       await tester.pump(const Duration(milliseconds: 60));

@@ -384,40 +384,27 @@ class SadafAddMorphRoute<T> extends PageRouteBuilder<T> {
               final radius = (source.shortestSide / 2) * (1 - t);
               // Content fades in over the last 160 ms.
               final fade = ((t - 0.65) / 0.35).clamp(0.0, 1.0);
-              return Stack(
-                children: [
-                  Positioned.fromRect(
-                    rect: rect,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(radius),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          // Accent source surface, fading out as
-                          // the page surface takes over.
-                          ColoredBox(
-                            color: Color.lerp(
-                              const Color(0xFF2148C9),
-                              const Color(0xFFEEF1F8),
-                              t,
-                            )!.withValues(alpha: 1 - fade * 0.5),
-                          ),
-                          // Page always lays out at full size;
-                          // the morph rect only clips it, so no
-                          // row overflows mid-animation.
-                          OverflowBox(
-                            alignment: Alignment.topLeft,
-                            minWidth: size.width,
-                            maxWidth: size.width,
-                            minHeight: size.height,
-                            maxHeight: size.height,
-                            child: Opacity(opacity: fade, child: child),
-                          ),
-                        ],
-                      ),
+              // R-097 visual audit: content stays at its final
+              // position and the morph rect only clips it. The
+              // old OverflowBox anchored the full-size page to
+              // the rect's top-left, so in RTL the title/labels
+              // (right edge) were cut mid-morph («ادداشت» ->
+              // «ادداشت» clipped, «عنوان» -> «نوان»).
+              return ClipPath(
+                clipper: _MorphClipper(rect, radius),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(
+                      color: Color.lerp(
+                        const Color(0xFF2148C9),
+                        const Color(0xFFEEF1F8),
+                        t,
+                      )!.withValues(alpha: 1 - fade * 0.5),
                     ),
-                  ),
-                ],
+                    Opacity(opacity: fade, child: child),
+                  ],
+                ),
               );
             },
           );
@@ -425,4 +412,18 @@ class SadafAddMorphRoute<T> extends PageRouteBuilder<T> {
       );
 
   final Rect? sourceRect;
+}
+
+class _MorphClipper extends CustomClipper<Path> {
+  const _MorphClipper(this.rect, this.radius);
+  final Rect rect;
+  final double radius;
+
+  @override
+  Path getClip(Size size) =>
+      Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
+
+  @override
+  bool shouldReclip(_MorphClipper old) =>
+      old.rect != rect || old.radius != radius;
 }

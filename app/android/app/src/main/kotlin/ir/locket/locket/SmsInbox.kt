@@ -36,6 +36,11 @@ import javax.crypto.spec.GCMParameterSpec
  * queues pending-review items; sender approval is step 5.3.
  */
 object SmsInboxStore {
+    // R-097 M25: one lock for key creation + store/drain/ack.
+    // Two receiver threads could both miss the key and generate
+    // it; the second generation overwrote the alias and made
+    // the first message undecryptable.
+    private val lock = Any()
     private const val KEY_ALIAS = "locket_sms_inbox"
     private const val PREFS = "locket_sms"
     const val PREF_TRACKING = "tracking_enabled"
@@ -50,7 +55,9 @@ object SmsInboxStore {
     fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun key(): SecretKey {
+    private fun key(): SecretKey = synchronized(lock) { keyLocked() }
+
+    private fun keyLocked(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
             return it.secretKey
@@ -156,11 +163,20 @@ object SmsInboxStore {
     }
 
     /** Encrypts one assembled message; envelope is iv.ciphertext. */
-    fun store(context: Context, sender: String, body: String, receivedAt: Long) {
+    fun store(context: Context, sender: String, body: String, receivedAt: Long) =
+        synchronized(lock) { storeLocked(context, sender, body, receivedAt) }
+
+    private fun storeLocked(
+        context: Context, sender: String, body: String, receivedAt: Long,
+    ) {
+        // R-097 M25 bounds: a multipart flood cannot fill disk
+        // or memory; a real bank SMS is far below these.
+        val safeSender = sender.take(64)
+        val safeBody = body.take(10000)
         prune(context)
         val payload = JSONObject()
-            .put("sender", sender)
-            .put("body", body)
+            .put("sender", safeSender)
+            .put("body", safeBody)
             .put("receivedAt", receivedAt)
             .toString()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -187,14 +203,21 @@ object SmsInboxStore {
      * to decrypt are quarantined as .bad (capped) rather than
      * deleted, so a transient Keystore failure is not data loss.
      */
-    fun drain(context: Context): List<Map<String, Any>> {
+    fun drain(context: Context): List<Map<String, Any>> =
+        synchronized(lock) { drainLocked(context) }
+
+    private fun drainLocked(context: Context): List<Map<String, Any>> {
         val files = dir(context).listFiles()
             ?.filter { it.name.endsWith(".enc") }
             ?.sortedBy { it.lastModified() }
             ?: return emptyList()
         val result = mutableListOf<Map<String, Any>>()
-        for (file in files) {
+        for (file in files.take(500)) {
             try {
+                // R-097 M25: never read an unbounded file.
+                if (file.length() > 256 * 1024) {
+                    throw IllegalStateException("inbox entry too large")
+                }
                 val parts = file.readText().split(".")
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(
@@ -222,8 +245,9 @@ object SmsInboxStore {
     }
 
     /** Deletes acked inbox entries after Dart processed them. */
-    fun ack(context: Context, ids: List<String>) {
-        val safe = ids.filter { it.matches(Regex("[A-Za-z0-9-]+")) }
+    fun ack(context: Context, ids: List<String>) = synchronized(lock) {
+        val safe = ids.take(1000)
+            .filter { it.matches(Regex("[A-Za-z0-9-]{1,64}")) }
         for (id in safe) {
             File(dir(context), "$id.enc").delete()
         }
@@ -304,8 +328,8 @@ object SmsInboxStore {
                 if (sender.isNullOrEmpty() || body.isNullOrEmpty()) continue
                 result.add(
                     mapOf(
-                        "sender" to sender,
-                        "body" to body,
+                        "sender" to sender.take(64),
+                        "body" to body.take(10000),
                         "receivedAt" to if (dateAt >= 0) it.getLong(dateAt) else 0L,
                     ),
                 )
@@ -362,10 +386,11 @@ class SmsReceiver : BroadcastReceiver() {
             ?: return
         val bySender = LinkedHashMap<String, StringBuilder>()
         val stamps = HashMap<String, Long>()
-        for (message in messages) {
-            val sender = message.originatingAddress ?: continue
+        for (message in messages.take(100)) {
+            val sender = message.originatingAddress?.take(64) ?: continue
             val part = message.messageBody ?: continue
-            bySender.getOrPut(sender) { StringBuilder() }.append(part)
+            val builder = bySender.getOrPut(sender) { StringBuilder() }
+            if (builder.length < 10000) builder.append(part.take(10000))
             stamps.putIfAbsent(sender, message.timestampMillis)
         }
         val approvedSenders =

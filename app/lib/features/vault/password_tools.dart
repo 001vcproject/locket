@@ -306,6 +306,19 @@ class VaultClipboard {
   String? _pendingValue;
   Future<void>? _inFlightWrite;
 
+  /// R-097 M33: copy/clear operations serialize. Concurrent
+  /// copies could land out of order (slow first write winning
+  /// over the newer secret), and clearNow could clear a copy
+  /// that started after it.
+  Future<void> _chain = Future.value();
+  int _generation = 0;
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final run = _chain.then((_) => action());
+    _chain = run.then<void>((_) {}, onError: (_) {});
+    return run;
+  }
+
   static Future<String?> _platformRead() async =>
       (await Clipboard.getData(Clipboard.kTextPlain))?.text;
 
@@ -339,8 +352,12 @@ class VaultClipboard {
   /// (default: the owner's setting) only if it still holds
   /// exactly [value]. Returns the scheduled delay so the UI can
   /// tell the owner. A newer copy replaces the older schedule.
-  Future<Duration> copy(String value, {Duration? clearAfter}) async {
+  Future<Duration> copy(String value, {Duration? clearAfter}) =>
+      _serialized(() => _copyNow(value, clearAfter: clearAfter));
+
+  Future<Duration> _copyNow(String value, {Duration? clearAfter}) async {
     final delay = clearAfter ?? clipboardClearDuration();
+    _generation++;
     // Phase-9 audit: register the pending value before the
     // async write, so a lock/close clearNow() during the write
     // still knows the secret and clears it after it lands; a
@@ -355,7 +372,15 @@ class VaultClipboard {
       rethrow;
     }
     _timer?.cancel();
-    _timer = Timer(delay, () => unawaited(_clearIfUnchanged()));
+    final generation = _generation;
+    _timer = Timer(
+      delay,
+      () => unawaited(
+        _serialized(() async {
+          if (generation == _generation) await _clearIfUnchanged();
+        }),
+      ),
+    );
     return delay;
   }
 
@@ -378,19 +403,23 @@ class VaultClipboard {
   /// Clear immediately if the clipboard still holds our value
   /// (step 8.6: app lock must not leave a copied secret behind
   /// for the scheduled timer).
-  Future<void> clearNow() async {
+  Future<void> clearNow() => _serialized(() async {
+    _generation++;
     _timer?.cancel();
     _timer = null;
     // A copy write may still be in flight; wait for it to
-    // land, then clear (phase-9 audit race).
+    // land, then clear (phase-9 audit race). Serialization
+    // (R-097 M33) means a copy queued after this clear runs
+    // after it and is never cleared by it.
     try {
       await _inFlightWrite;
     } catch (_) {}
     await _clearIfUnchanged();
-  }
+  });
 
   /// Cancel a scheduled clear (tests / teardown).
   void cancelPendingClear() {
+    _generation++;
     _timer?.cancel();
     _timer = null;
     _pendingValue = null;

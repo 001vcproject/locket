@@ -850,6 +850,10 @@ Future<T?> showSadafSheet<T>(
     constraints: BoxConstraints(
       maxHeight: MediaQuery.sizeOf(context).height - 64,
       maxWidth: 560,
+      // R-097 visual audit: on wide windows the dialog panel
+      // shrink-wrapped to its content (a tiny pill); give it
+      // the designed 560 width.
+      minWidth: MediaQuery.sizeOf(context).width >= 1024 ? 560 : 0,
     ),
     child: SadafGlassPanel(
       alpha: const SadafGlass().sheetAlpha,

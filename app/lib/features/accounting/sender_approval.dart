@@ -585,6 +585,18 @@ class SenderApprovalService {
           ),
           mode: InsertMode.insertOrIgnore,
         );
+    // R-097 M23: a soft-deleted account with this deterministic
+    // id (merged away earlier) resurrects when a new message
+    // routes here, instead of collecting invisible transactions.
+    await (_db.update(
+      _db.bankAccounts,
+    )..where((t) => t.id.equals(id) & t.deletedAt.isNotNull())).write(
+      BankAccountsCompanion(
+        deletedAt: const Value(null),
+        bank: Value(bank),
+        updatedAt: Value(now),
+      ),
+    );
     // Backfill the sender link on accounts created before schema
     // v6 (step 5.6); never overwrite an existing link.
     await (_db.update(_db.bankAccounts)
@@ -676,9 +688,13 @@ class SenderApprovalService {
     )..where((t) => t.accountId.equals(oldAccount.id))).write(
       BankTransactionsCompanion(accountId: Value(newId), updatedAt: Value(now)),
     );
-    await (_db.delete(
+    // R-097 M23: soft-delete the emptied account (sync
+    // tombstone row, settings preserved) instead of hard delete.
+    await (_db.update(
       _db.bankAccounts,
-    )..where((t) => t.id.equals(oldAccount.id))).go();
+    )..where((t) => t.id.equals(oldAccount.id))).write(
+      BankAccountsCompanion(deletedAt: Value(now), updatedAt: Value(now)),
+    );
     return newId;
   }
 
@@ -742,9 +758,13 @@ class SenderApprovalService {
   }
 
   Future<int> pendingCount() async {
-    final rows = await (_db.select(
-      _db.smsSenders,
-    )..where((t) => t.status.equals(SenderStatus.pending.name))).get();
+    final rows =
+        await (_db.select(_db.smsSenders)..where(
+              (t) =>
+                  t.status.equals(SenderStatus.pending.name) &
+                  t.deletedAt.isNull(),
+            ))
+            .get();
     return rows.length;
   }
 

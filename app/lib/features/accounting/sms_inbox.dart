@@ -294,6 +294,9 @@ class SmsDrainResult {
     this.rejected = 0,
     this.unparsed = 0,
     this.newPendingSenders = 0,
+    this.failed = 0,
+    this.failedInboxIds = const [],
+    this.droppedInboxIds = const [],
   });
 
   final int pendingReview;
@@ -313,6 +316,16 @@ class SmsDrainResult {
   /// Senders discovered for the first time by this drain (step
   /// 5.4 import counts).
   final int newPendingSenders;
+
+  /// R-097 M22: messages whose processing threw. They do not
+  /// block the rest of the drain; [failedInboxIds] redeliver on
+  /// the next unlock, and after 3 failed attempts an entry is
+  /// dropped ([droppedInboxIds], acked by the caller) so one
+  /// poison message cannot retry forever. The catch-up inbox
+  /// scan remains the recovery path for a dropped message.
+  final int failed;
+  final List<String> failedInboxIds;
+  final List<String> droppedInboxIds;
 }
 
 /// Parses drained messages and routes them by sender approval
@@ -389,13 +402,43 @@ class SmsInboxProcessor {
     var unparsed = 0;
     var newPendingSenders = 0;
     var autoApprovedAny = false;
+    var failed = 0;
+    final failedInboxIds = <String>[];
+    final droppedInboxIds = <String>[];
     for (final sms in messages) {
       // Audit L-04: one message, one transaction -- sender
       // registration/auto-approval, inbox insert, transaction
       // recording and status land together or not at all, so a
       // crash or DB close mid-message redelivers cleanly instead
       // of leaving a fingerprint that dedupes the retry away.
-      final outcome = await _db.transaction(() => _processOne(sms, senders));
+      // R-097 M22: one poison message must not abort the whole
+      // drain (and, unacked, every later drain).
+      ({
+        int pending,
+        int ignored,
+        int duplicates,
+        int recorded,
+        int rejected,
+        int unparsed,
+        int newPendingSenders,
+        bool autoApproved,
+      })?
+      outcome;
+      try {
+        outcome = await _db.transaction(() => _processOne(sms, senders));
+      } catch (_) {
+        failed++;
+        final inboxId = sms.inboxId;
+        if (inboxId != null) {
+          if (await _notePoisonFailure(inboxId)) {
+            droppedInboxIds.add(inboxId);
+          } else {
+            failedInboxIds.add(inboxId);
+          }
+        }
+        continue;
+      }
+      if (outcome == null) continue;
       pending += outcome.pending;
       ignored += outcome.ignored;
       duplicates += outcome.duplicates;
@@ -438,7 +481,40 @@ class SmsInboxProcessor {
       rejected: rejected,
       unparsed: unparsed,
       newPendingSenders: newPendingSenders,
+      failed: failed,
+      failedInboxIds: failedInboxIds,
+      droppedInboxIds: droppedInboxIds,
     );
+  }
+
+  /// Counts consecutive processing failures for one native
+  /// inbox entry; true when it should be dropped (acked)
+  /// instead of redelivered again. Counter lives in app_meta
+  /// (never synced, no message content).
+  Future<bool> _notePoisonFailure(String inboxId) async {
+    try {
+      final key = 'sms.poison.$inboxId';
+      final row = await (_db.select(
+        _db.appMeta,
+      )..where((t) => t.key.equals(key))).getSingleOrNull();
+      final attempts = (int.tryParse(row?.value ?? '') ?? 0) + 1;
+      if (attempts >= 3) {
+        await (_db.delete(_db.appMeta)..where((t) => t.key.equals(key))).go();
+        return true;
+      }
+      await _db
+          .into(_db.appMeta)
+          .insertOnConflictUpdate(
+            AppMetaCompanion.insert(
+              key: key,
+              value: '$attempts',
+              updatedAt: DateTime.now().toUtc(),
+            ),
+          );
+    } catch (_) {
+      // DB closing etc.: keep redelivering rather than drop.
+    }
+    return false;
   }
 
   /// Processes one message; the caller wraps this in a DB
